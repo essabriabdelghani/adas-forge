@@ -1,4 +1,5 @@
 # ADAS-Forge
+![Démo AEB](docs/aeb-cars.svg)
 
 **From a block diagram to verified, traceable requirements for an ADAS function, with agents that remember and a human who stays in control.**
 
