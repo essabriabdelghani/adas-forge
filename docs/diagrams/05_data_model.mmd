@@ -1,0 +1,16 @@
+classDiagram
+  class SystemModel { title }
+  class Block { id; label; kind; description }
+  class Link { source; target; label }
+  class Requirement { id; text; asil; verification; rationale; status }
+  class TraceLink { source_id; target_id; relation }
+  class Issue { code; severity; message }
+  class Scenario { ego_speed_kph; obstacle_distance_m; ttc_threshold_s; brake_decel_mps2 }
+  class SimResult { collided; impact_speed_kph; min_ttc_s; passed }
+  class ReviewDecision { decision; feedback; save_as_rule }
+  SystemModel "1" *-- "many" Block
+  SystemModel "1" *-- "many" Link
+  Requirement "many" --> "1..*" Block : satisfied by
+  Requirement "1" --> "many" TraceLink
+  Scenario "1" --> "1" SimResult : simulated as
+  ReviewDecision "1" --> "many" Requirement : approves or edits

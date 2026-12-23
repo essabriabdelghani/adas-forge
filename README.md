@@ -1,0 +1,89 @@
+# ADAS-Forge
+
+**From a block diagram to verified, traceable requirements for an ADAS function, with agents that remember and a human who stays in control.**
+
+Draw (or paste) a Mermaid block diagram of an automotive function such as AEB. A LangGraph pipeline parses it, drafts requirements with an LLM, has a **deterministic judge** check them, then **pauses for your review**. Your edits, rejections and comments are stored in long-term memory and shape the next runs. An AEB simulator lets you check the physics behind a requirement.
+
+This repository contains **steps 0 to 8** of the plan. Everything runs offline with a built-in mock LLM, so you can try it without an API key.
+
+## Quick start
+
+```bash
+# Backend (Python 3.11+)
+cd backend && python -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt
+python -m pytest -q                      # 14 tests, no network needed
+python -m uvicorn app.main:app --reload  # http://localhost:8000/docs
+
+# Frontend (Node 20+), in another terminal
+cd frontend && npm install && npm run dev   # http://localhost:5173
+```
+
+Or everything at once: `docker compose up --build` then open http://localhost:8080.
+
+### Use a real (free) LLM
+
+Copy `.env.example` to `backend/.env` and set one key. `LLM_PROVIDER=auto` switches from the mock to the real model as soon as a key is present.
+
+| Option | Setup |
+|---|---|
+| Gemini (free tier, vision-capable) | `GEMINI_API_KEY=...` |
+| Groq (free tier, very fast) | `GROQ_API_KEY=...`, `LLM_MODEL=groq/llama-3.3-70b-versatile` |
+| Fully local | install Ollama, `LLM_MODEL=ollama/qwen2.5:7b` |
+| Azure OpenAI | `LLM_MODEL=azure/<deployment>` plus the usual `AZURE_API_*` variables |
+
+All calls go through [LiteLLM](https://docs.litellm.ai), so changing provider never touches agent code. A fallback model is tried when the primary fails. Free-tier limits and model names change: check your provider.
+
+## Try this 3-minute demo
+
+1. Open the app, keep the **AEB radar + camera fusion** example, click **Generate requirements**. Watch the pipeline: parser, judge, memory, requirements agent, judge again.
+2. The run stops at **Your turn**. Write *"Missing a requirement about false activation of the AEB controller"*, tick *Remember this comment as a rule*, click **Send back to the agent**. The agent redraws with a new requirement.
+3. Approve. You get requirements linked to the blocks that satisfy them. Export them as JSON.
+4. Generate again: the rule is recalled from long-term memory (see *Long-term memory* tab) and the false-activation requirement appears **without any comment**.
+5. Pick **Incomplete model (judge demo)**: the judge refuses to start the agents and lists the structural errors.
+6. Open **AEB simulation**, raise the ego speed, and click **Run the scenario suite**: the 80 km/h case fails, which is exactly the kind of limit a requirement review should surface.
+
+## Video replay (real footage)
+
+Open **Video replay**, drop an MP4 filmed from a car with a vehicle ahead, and analyse it. The first analysis downloads a 20 MB YOLOX-tiny model (needs internet once). The AEB logic runs on the measured distance and closing speed with the parameters verified from your requirements, and the video plays with the overlay. Free clips: https://mixkit.co/free-stock-video/highway/
+
+## Where is each step?
+
+| Step | What | Files |
+|---|---|---|
+| 0 Foundations | Monorepo, Docker, CI, provider-agnostic LLM config | `docker-compose.yml`, `.github/workflows/ci.yml`, `backend/app/config.py`, `backend/app/llm/` |
+| 1 Data contracts | Pydantic models shared everywhere | `backend/app/domain/models.py`, `frontend/src/types.ts` |
+| 2 Judge | Mermaid parser, model checker, requirement validator, AEB simulator (no LLM) | `backend/app/judge/` |
+| 3 Graph | LangGraph pipeline, critic loop, human gate, checkpoints, 3 long-term memory kinds | `backend/app/graph/`, `backend/app/agents/`, `backend/app/memory/` |
+| 5 Verification | The simulation checks the requirements: worst-case system, verdict per requirement, automatic fix suggestion | `backend/app/judge/param_extractor.py`, `verification.py` |
+| 6 Adversary | Risk map, safety boundary, worst scenarios | `backend/app/judge/adversary.py`, `frontend/src/components/RiskMapPanel.tsx` |
+| 7 Conditional gate | The human is asked only when something is critical | `backend/app/graph/gate.py` |
+| 8 Exports | SysML v2 text and Mermaid requirement diagram | `backend/app/export/` |
+| 9 Video replay | Real footage: vehicle detection, distance and time-to-collision, AEB overlay, what-if | `backend/app/vision/`, `frontend/src/pages/VideoPage.tsx` |
+| 4 Frontend | React + Tailwind workbench: diagram canvas, live agent timeline, review card, simulation, memory | `frontend/src/` |
+
+Architecture diagrams (context, state machine, HITL sequence, memory, data model, SysML-style traceability, deployment, roadmap) are in [`docs/architecture.md`](docs/architecture.md).
+
+## Design decisions worth knowing
+
+- **The LLM never judges itself.** Validators and the simulator are plain code. When the judge finds errors, the agent is re-run with those errors (up to 3 attempts), and a human edit is re-checked too.
+- **The human gate is a real pause**, not a polling loop: LangGraph `interrupt()` plus a checkpointer. State survives a server restart with the SQLite backend.
+- **Three kinds of long-term memory**: semantic (standards notes in `backend/knowledge/`), episodic (your past decisions), procedural (rules you chose to keep). Rules rank first in retrieval. The storage sits behind a small `MemoryStore` interface so SQLite can be swapped for pgvector or Qdrant.
+- **Offline by default.** The mock LLM and hash embeddings make tests and demos deterministic. Embeddings are re-indexed lazily if you switch embedding provider.
+- **Live view of the agents** through Server-Sent Events (`GET /api/runs/{id}/events`).
+
+## Honest limits
+
+- The simulator is a 1D kinematic AEB model, not a physics engine. Scenario values are indicative and inspired by Euro NCAP families, not copies of the protocols.
+- `backend/knowledge/adas_basics.md` holds short paraphrased starter notes. Verify them against ISO 26262, ISO 21448 and UN R152 before relying on them.
+- ASIL values proposed by the agents are drafts for the human to challenge, not a hazard analysis.
+- The parser handles the common `flowchart` syntax (nodes, chains, groups, labels, classes), not every Mermaid feature.
+- Requirement values are read with regular expressions. When one is missing the simulator uses a default, flags it as *assumed* and asks the human.
+- The adversary is a seeded random search on a 1D model: it finds weaknesses, it does not prove their absence.
+- The SysML v2 export is generated deterministically and its syntax is not validated by a SysML tool.
+- Video replay uses one camera and typical vehicle widths: distances can be off by 20 to 30 %, the ego speed is typed in, and the what-if speed offset is an assumption, not a measurement.
+- Not implemented yet: scenario and code agents, authentication, deployment.
+
+## API at a glance
+
+`POST /api/runs` · `GET /api/runs/{id}` · `GET /api/runs/{id}/events` (SSE) · `POST /api/runs/{id}/review` · `POST /api/diagram/parse` · `POST /api/simulate` · `GET /api/simulate/suite` · `POST /api/adversary` · `GET /api/runs/{id}/export/sysml` · `GET /api/runs/{id}/export/trace` · `GET/POST/DELETE /api/memory` · `GET /api/health`. Interactive docs at `/docs`.

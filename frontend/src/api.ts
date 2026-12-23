@@ -1,0 +1,43 @@
+import type { Decision, Example, Health, Issue, MemoryItem, Policy, RiskMap, Scenario, SimResult, Snapshot, SystemModel, VideoParams, VideoResult } from './types'
+
+export const API = import.meta.env.VITE_API_URL ?? ''
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API}/api${path}`, { headers: { 'Content-Type': 'application/json' }, ...init })
+  if (!res.ok) {
+    const detail = await res.json().catch(() => null)
+    throw new Error(detail?.detail ? JSON.stringify(detail.detail) : `${res.status} ${res.statusText}`)
+  }
+  return res.json()
+}
+const post = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body) })
+
+export const api = {
+  health: () => call<Health>('/health'),
+  examples: () => call<Example[]>('/examples'),
+  parse: (source: string) => call<{ model: SystemModel; issues: Issue[] }>('/diagram/parse', post({ source })),
+  startRun: (source: string, title: string, policy: Policy) => call<{ run_id: string }>('/runs', post({ source, title, policy })),
+  getRun: (id: string) => call<Snapshot>(`/runs/${id}`),
+  review: (id: string, d: Decision) => call<{ ok: boolean }>(`/runs/${id}/review`, post(d)),
+  simulate: (s: Partial<Scenario>) => call<SimResult>('/simulate', post(s)),
+  suite: () => call<{ results: SimResult[] }>('/simulate/suite'),
+  adversary: (params: Record<string, number>, obstacle_speed_kph: number) => call<RiskMap>('/adversary', post({ ...params, obstacle_speed_kph })),
+  exportText: async (id: string, kind: 'sysml' | 'trace') => {
+    const res = await fetch(`${API}/api/runs/${id}/export/${kind}`)
+    if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
+    return res.text()
+  },
+  uploadVideo: async (file: File, p: VideoParams) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    Object.entries(p).forEach(([k, v]) => fd.append(k, String(v)))
+    const res = await fetch(`${API}/api/video`, { method: 'POST', body: fd })
+    if (!res.ok) { const d = await res.json().catch(() => null); throw new Error(d?.detail ? String(d.detail) : `${res.status} ${res.statusText}`) }
+    return (await res.json()) as { video_id: string }
+  },
+  getVideo: (id: string) => call<VideoResult>(`/video/${id}`),
+  videoUrl: (id: string) => `${API}/api/video/${id}/file`,
+  memory: (kind?: string) => call<MemoryItem[]>(`/memory${kind ? `?kind=${kind}` : ''}`),
+  addMemory: (kind: string, text: string) => call<MemoryItem>('/memory', post({ kind, text })),
+  deleteMemory: (id: string) => call<{ ok: boolean }>(`/memory/${id}`, { method: 'DELETE' }),
+}

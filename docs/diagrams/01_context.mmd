@@ -1,0 +1,10 @@
+flowchart LR
+  U([Engineer]) --> FE["Frontend<br/>React + Tailwind + React Flow"]
+  FE <-->|REST + SSE| API["FastAPI gateway"]
+  API --> RUN["Run service<br/>thread per run"]
+  RUN --> G["LangGraph orchestrator<br/>agents + judge + human gate"]
+  G --> LLM["LLM via LiteLLM<br/>Gemini / Groq / Ollama / Azure / mock"]
+  G --> STM[("Short-term memory<br/>graph checkpoints (SQLite)")]
+  G --> LTM[("Long-term memory<br/>semantic / episodic / procedural")]
+  G --> J["Deterministic judge<br/>Mermaid parser, model checker,<br/>requirement validator, AEB simulator"]
+  API --> J

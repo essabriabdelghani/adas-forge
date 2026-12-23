@@ -1,0 +1,220 @@
+from __future__ import annotations
+
+import asyncio
+import json
+
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from app.deps import Container, get_container
+from app.domain.models import Requirement, ReviewDecision, Scenario, SystemModel, VerificationReport
+from app.examples import EXAMPLES
+from app.export.sysml import to_sysml_v2
+from app.export.trace import to_requirement_diagram
+from app.judge.adversary import risk_map
+from app.judge.aeb_sim import SUITE, run_suite, simulate
+from app.judge.mermaid_parser import parse_mermaid
+from app.judge.model_checker import check_model
+from app.services import RunConflict, RunNotFound
+from app.vision.schemas import VideoParams
+from app.vision.service import ALLOWED, VideoNotFound
+
+router = APIRouter(prefix="/api")
+
+
+class StartRun(BaseModel):
+    source: str = Field(min_length=5, max_length=20000)
+    title: str = "Untitled"
+    policy: Literal["always", "conditional"] | None = None  # None = valeur par défaut du serveur
+
+
+class AdversaryIn(BaseModel):
+    ttc_threshold_s: float = Field(1.6, ge=0.3, le=4)
+    sensor_latency_s: float = Field(0.1, ge=0, le=1)
+    actuation_delay_s: float = Field(0.15, ge=0, le=1)
+    brake_decel_mps2: float = Field(8.0, ge=1, le=12)
+    obstacle_speed_kph: float = Field(0, ge=0, le=100)
+
+
+class MemoryIn(BaseModel):
+    kind: str = "procedural"
+    text: str = Field(min_length=3, max_length=1000)
+
+
+def c() -> Container:
+    return get_container()
+
+
+@router.get("/health")
+def health():
+    k = c()
+    return {"status": "ok", "llm": k.llm.label, "embeddings": k.memory.embedder.name, "checkpoints": k.settings.checkpoint_backend}
+
+
+@router.get("/examples")
+def examples():
+    return EXAMPLES
+
+
+@router.post("/diagram/parse")
+def parse(body: StartRun):
+    model, issues = parse_mermaid(body.source, body.title)
+    if not [i for i in issues if i.severity == "error"]:
+        issues += check_model(model)
+    return {"model": model, "issues": issues}
+
+
+@router.post("/runs")
+def start_run(body: StartRun):
+    return {"run_id": c().runs.start(body.source, body.title, body.policy)}
+
+
+@router.get("/runs/{run_id}")
+def get_run(run_id: str):
+    try:
+        return c().runs.snapshot(run_id)
+    except RunNotFound:
+        raise HTTPException(404, "Unknown run")
+
+
+@router.post("/runs/{run_id}/review")
+def review(run_id: str, body: ReviewDecision):
+    try:
+        c().runs.review(run_id, body.model_dump(mode="json"))
+    except RunNotFound:
+        raise HTTPException(404, "Unknown run")
+    except RunConflict as e:
+        raise HTTPException(409, str(e))
+    return {"ok": True}
+
+
+@router.get("/runs/{run_id}/events")
+async def events(run_id: str, request: Request, after: int = 0):
+    bus = c().bus
+
+    async def gen():
+        idx, idle = after, 0
+        while not await request.is_disconnected():
+            items = bus.get(run_id, idx)
+            for e in items:
+                idx = e["seq"]
+                yield f"id: {idx}\ndata: {json.dumps(e)}\n\n"
+            idle = 0 if items else idle + 1
+            if idle and idle % 60 == 0:
+                yield ": keepalive\n\n"
+            await asyncio.sleep(0.25)
+
+    return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@router.post("/simulate")
+def sim(sc: Scenario):
+    return simulate(sc)
+
+
+@router.get("/simulate/suite")
+def suite():
+    return {"scenarios": SUITE, "results": run_suite()}
+
+
+@router.get("/memory")
+def list_memory(kind: str | None = None):
+    return c().memory.list(kind)
+
+
+@router.post("/memory")
+def add_memory(body: MemoryIn):
+    if body.kind not in ("semantic", "episodic", "procedural"):
+        raise HTTPException(422, "Unknown memory kind")
+    return c().memory.add(body.kind, body.text, {"source": "manual"})
+
+
+@router.delete("/memory/{item_id}")
+def delete_memory(item_id: str):
+    if not c().memory.delete(item_id):
+        raise HTTPException(404, "Unknown memory item")
+    return {"ok": True}
+
+
+@router.post("/adversary")
+def adversary(body: AdversaryIn):
+    params = body.model_dump(exclude={"obstacle_speed_kph"})
+    return risk_map(params, body.obstacle_speed_kph)
+
+
+def _export_inputs(run_id: str):
+    try:
+        snap = c().runs.snapshot(run_id)
+    except RunNotFound:
+        raise HTTPException(404, "Unknown run")
+    if not snap.get("model") or not snap.get("requirements"):
+        raise HTTPException(409, "No requirements to export yet.")
+    ver = snap.get("verification")
+    return (SystemModel(**snap["model"]), [Requirement(**q) for q in snap["requirements"]],
+            VerificationReport(**ver) if ver else None)
+
+
+@router.get("/runs/{run_id}/export/sysml", response_class=PlainTextResponse)
+def export_sysml(run_id: str):
+    model, reqs, _ = _export_inputs(run_id)
+    return to_sysml_v2(model, reqs)
+
+
+@router.get("/runs/{run_id}/export/trace", response_class=PlainTextResponse)
+def export_trace(run_id: str):
+    model, reqs, ver = _export_inputs(run_id)
+    return to_requirement_diagram(model, reqs, ver)
+
+
+# ---------- Simulation par vidéo ----------
+@router.post("/video")
+async def upload_video(file: UploadFile = File(...), ego_speed_kph: float = Form(50), fov_deg: float = Form(90),
+                       closing_offset_kph: float = Form(0), lane_mode: str = Form("ego"), quality: str = Form("fast"), ttc_threshold_s: float = Form(1.6), sensor_latency_s: float = Form(0.1),
+                       actuation_delay_s: float = Form(0.15), brake_decel_mps2: float = Form(8.0)):
+    import pathlib
+
+    from pydantic import ValidationError
+
+    k = c()
+    ext = pathlib.Path(file.filename or "video.mp4").suffix.lower()
+    if ext not in ALLOWED:
+        raise HTTPException(415, f"Unsupported file type {ext or '(none)'}. Use an MP4 (H.264) file.")
+    try:
+        params = VideoParams(ego_speed_kph=ego_speed_kph, fov_deg=fov_deg, closing_offset_kph=closing_offset_kph, lane_mode=lane_mode, quality=quality, ttc_threshold_s=ttc_threshold_s,
+                             sensor_latency_s=sensor_latency_s, actuation_delay_s=actuation_delay_s, brake_decel_mps2=brake_decel_mps2)
+    except ValidationError as e:
+        raise HTTPException(422, e.errors()[0]["msg"])
+    vid, folder = k.videos.new_dir()
+    dest, size, limit = folder / f"video{ext}", 0, k.settings.video_max_mb * 1024 * 1024
+    with open(dest, "wb") as out:
+        while chunk := await file.read(1024 * 1024):
+            size += len(chunk)
+            if size > limit:
+                out.close()
+                dest.unlink(missing_ok=True)
+                raise HTTPException(413, f"Video too large (limit {k.settings.video_max_mb} MB).")
+            out.write(chunk)
+    k.videos.start(vid, file.filename or dest.name, params)
+    return {"video_id": vid}
+
+
+@router.get("/video/{video_id}")
+def get_video(video_id: str):
+    try:
+        return c().videos.get(video_id)
+    except VideoNotFound:
+        raise HTTPException(404, "Unknown video")
+
+
+@router.get("/video/{video_id}/file")
+def video_file(video_id: str):
+    import mimetypes
+
+    try:
+        path = c().videos.video_path(video_id)
+    except VideoNotFound:
+        raise HTTPException(404, "Unknown video")
+    return FileResponse(path, media_type=mimetypes.guess_type(path.name)[0] or "video/mp4")

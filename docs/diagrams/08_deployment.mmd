@@ -1,0 +1,15 @@
+flowchart LR
+  subgraph Local["Local: docker compose"]
+    LF["frontend (nginx)"] --> LB["backend (FastAPI)"]
+    LB --> LD[("volume: data/")]
+  end
+  subgraph Free["Zero-cost cloud (target)"]
+    VF["Vercel / Cloudflare Pages"] --> HB["Hugging Face Spaces / Render"]
+    HB --> SB[("Supabase Postgres + pgvector")]
+    HB --> GM["Gemini / Groq free tiers"]
+  end
+  subgraph Az["Azure (optional)"]
+    AF["Static Web Apps"] --> AB["Container Apps"]
+    AB --> AS[("AI Search")]
+    AB --> AO["Azure OpenAI"]
+  end

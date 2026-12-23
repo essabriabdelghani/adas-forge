@@ -1,0 +1,22 @@
+stateDiagram-v2
+  [*] --> parse
+  parse --> check_model
+  check_model --> invalid_model: structural errors
+  invalid_model --> [*]
+  check_model --> retrieve_memory: model is consistent
+  retrieve_memory --> draft_requirements
+  draft_requirements --> validate
+  validate --> draft_requirements: judge errors, attempts left
+  validate --> verify: no errors
+  verify --> draft_requirements: simulation fails, threshold suggested
+  verify --> adversary: simulation passes
+  adversary --> gate
+  gate --> human_review: ASIL C or D, warnings, failures, or always mode
+  gate --> apply_decision: nothing critical, auto-approved
+  human_review --> reject_prep: reject with feedback
+  reject_prep --> draft_requirements
+  human_review --> apply_decision: approve or edit
+  apply_decision --> human_review: judge refuses the version
+  apply_decision --> reverify: valid
+  reverify --> commit
+  commit --> [*]

@@ -1,0 +1,165 @@
+import { useMemo, useState } from 'react'
+import { ASIL_COLOR } from '../lib/agents'
+import type { Asil, Decision, Issue, ReqVerdict, Requirement, SystemModel, WorstCase } from '../types'
+import { Issues } from './Issues'
+import { Icon } from './ui/Icon'
+import { Segmented } from './ui/Segmented'
+import { Term } from './ui/Term'
+
+const ASILS: Asil[] = ['QM', 'A', 'B', 'C', 'D']
+const VERDICT = {
+  verified: { cls: 'bg-passsoft text-pass border-pass/40', label: 'Simulation ok', bar: '#16855F', icon: 'check' as const },
+  failed: { cls: 'bg-failsoft text-fail border-fail/40', label: 'Simulation fails', bar: '#C83A2B', icon: 'x' as const },
+  not_simulable: { cls: 'bg-mist text-graphite border-rule', label: 'Not simulated', bar: '#CBD5E1', icon: 'eye' as const },
+}
+
+interface Props {
+  model?: SystemModel; requirements: Requirement[]; issues: Issue[]; reasons: string[]; verdicts: ReqVerdict[]
+  adversary: WorstCase[]; onDecide: (d: Decision) => void
+}
+
+/** Espace de relecture : les exigences à gauche, la décision toujours visible à droite. */
+export function ReviewWorkspace({ model, requirements, issues, reasons, verdicts, adversary, onDecide }: Props) {
+  const [draft, setDraft] = useState<Requirement[]>(requirements)
+  const [feedback, setFeedback] = useState('')
+  const [asRule, setAsRule] = useState(false)
+  const changed = useMemo(() => JSON.stringify(draft) !== JSON.stringify(requirements), [draft, requirements])
+  const patch = (id: string, p: Partial<Requirement>) => setDraft((d) => d.map((r) => (r.id === id ? { ...r, ...p } : r)))
+  const toggleBlock = (r: Requirement, bid: string) => patch(r.id, { block_ids: r.block_ids.includes(bid) ? r.block_ids.filter((b) => b !== bid) : [...r.block_ids, bid] })
+  const addReq = () => setDraft((d) => [...d, { id: `REQ-${String(d.length + 1).padStart(3, '0')}`, text: 'The system shall ', block_ids: [], asil: 'QM', verification: 'test', rationale: '', status: 'draft' }])
+  const errors = issues.filter((i) => i.severity === 'error').length
+
+  // At-a-glance summary (presentation only).
+  const asilCount = ASILS.map((a) => ({ a, n: draft.filter((r) => r.asil === a).length }))
+  const vCount = { verified: 0, failed: 0, not_simulable: 0 }
+  draft.forEach((r) => { const v = verdicts.find((x) => x.req_id === r.id); if (v) vCount[v.status]++ })
+  const original = (id: string) => requirements.find((r) => r.id === id)
+  const edits = draft.filter((r) => JSON.stringify(r) !== JSON.stringify(original(r.id))).length + requirements.filter((r) => !draft.some((d) => d.id === r.id)).length
+
+  return (
+    <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_390px]">
+      <div className="space-y-4">
+        <div className="grid gap-3 rounded-xl border border-rule/80 bg-white p-4 shadow-card md:grid-cols-[auto_minmax(0,1fr)_auto]">
+          <div className="pr-4 md:border-r md:border-rule/80">
+            <p className="text-xs text-graphite">Drafted by the Writer</p>
+            <p className="font-display text-3xl font-bold leading-none">{draft.length}<span className="ml-1 text-base font-semibold text-graphite">requirements</span></p>
+          </div>
+          <div className="min-w-0">
+            <p className="mb-1.5 text-xs text-graphite">Risk profile (<Term k="ASIL" />)</p>
+            <div className="flex h-3 overflow-hidden rounded-full bg-mist">
+              {asilCount.filter((x) => x.n).map((x) => <span key={x.a} title={`ASIL ${x.a}: ${x.n}`} style={{ width: `${(x.n / Math.max(1, draft.length)) * 100}%`, background: ASIL_COLOR[x.a].bg }} />)}
+            </div>
+            <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs text-graphite">
+              {asilCount.map((x) => <span key={x.a} className="flex items-center gap-1"><span className="h-2 w-2 rounded-sm" style={{ background: ASIL_COLOR[x.a].bg }} />{x.a} <strong className="text-ink">{x.n}</strong></span>)}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 md:flex-col md:items-end">
+            <span className="pill bg-passsoft text-pass"><Icon name="check" className="h-3 w-3" />{vCount.verified} simulated ok</span>
+            {vCount.failed > 0 && <span className="pill bg-failsoft text-fail"><Icon name="x" className="h-3 w-3" />{vCount.failed} failing</span>}
+            <span className="pill bg-mist text-graphite"><Icon name="eye" className="h-3 w-3" />{vCount.not_simulable} to review by hand</span>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between">
+          <h2 className="flex items-center gap-2 font-display text-lg font-bold">Requirements {edits > 0 && <span className="pill bg-code-soft text-code">{edits} edited by you</span>}</h2>
+          <button className="btn-quiet !py-1.5" onClick={addReq}><Icon name="plus" /> Add a requirement</button>
+        </div>
+        <ul className="space-y-3">
+          {draft.map((r) => {
+            const v = verdicts.find((x) => x.req_id === r.id)
+            const vs = v ? VERDICT[v.status] : null
+            const o = original(r.id)
+            const edited = !o || JSON.stringify(o) !== JSON.stringify(r)
+            return (
+              <li key={r.id} className="relative overflow-hidden rounded-xl border border-rule/80 bg-white shadow-card transition hover:shadow-lift">
+                <span className="absolute inset-y-0 left-0 w-1.5" style={{ background: vs?.bar ?? '#CBD5E1' }} aria-hidden />
+                <div className="space-y-3 py-4 pl-6 pr-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-sm font-semibold">{r.id}</span>
+                    {vs && <span className={`pill border ${vs.cls}`} title={v!.detail}><Icon name={vs.icon} className="h-3 w-3" />{vs.label}</span>}
+                    {edited && <span className="pill bg-code-soft text-code">{o ? 'edited' : 'new'}</span>}
+                    <span className="ml-auto flex items-center gap-3">
+                      <span className="flex items-center gap-1.5 text-xs text-graphite"><Term k="ASIL" />
+                        <Segmented<Asil> small label={`${r.id} ASIL`} value={r.asil} onChange={(a) => patch(r.id, { asil: a })} colorOf={(a) => ASIL_COLOR[a]}
+                          options={ASILS.map((a) => ({ value: a, label: a, title: ASIL_COLOR[a].label }))} />
+                      </span>
+                      <button className="rounded-md p-1 text-graphite hover:bg-failsoft hover:text-fail" aria-label={`Remove ${r.id}`} onClick={() => setDraft((d) => d.filter((x) => x.id !== r.id))}><Icon name="x" /></button>
+                    </span>
+                  </div>
+                  <textarea aria-label={`${r.id} text`} value={r.text} rows={2} className="w-full text-[15px] leading-snug" onChange={(e) => patch(r.id, { text: e.target.value })} />
+                  <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={`${r.id} satisfied by`}>
+                    <span className="mr-1 flex items-center gap-1 text-xs text-graphite"><Icon name="link" className="h-3 w-3" />Satisfied by</span>
+                    {model?.blocks.map((b) => {
+                      const on = r.block_ids.includes(b.id)
+                      return (
+                        <button key={b.id} aria-pressed={on} onClick={() => toggleBlock(r, b.id)}
+                          className={`rounded-md border px-1.5 py-0.5 text-xs transition-colors ${on ? 'border-trace bg-trace font-semibold text-white' : 'border-dashed border-rule text-graphite/80 hover:border-graphite hover:text-ink'}`}>{on ? '' : '+ '}{b.label}</button>
+                      )
+                    })}
+                    <label className="ml-auto flex items-center gap-1.5 text-xs text-graphite">Verified by
+                      <select value={r.verification} onChange={(e) => patch(r.id, { verification: e.target.value as Requirement['verification'] })} className="!py-0.5 text-xs">
+                        {['test', 'simulation', 'analysis', 'inspection'].map((x) => <option key={x}>{x}</option>)}
+                      </select>
+                    </label>
+                  </div>
+                  {(r.rationale || v?.detail) && (
+                    <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-graphite">
+                      {r.rationale && <p><span className="font-semibold text-ink">Why:</span> {r.rationale}</p>}
+                      {v?.detail && <p><span className="font-semibold text-ink">Simulation:</span> {v.detail}</p>}
+                    </div>
+                  )}
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+      </div>
+
+      <aside className="space-y-4 xl:sticky xl:top-[68px]" aria-label="Your decision">
+        <div className="overflow-hidden rounded-xl border-2 border-signal bg-sheet shadow-lift">
+          <h2 className="flex items-center gap-2.5 border-b border-signal bg-signalsoft px-5 py-3 font-display text-[15px] font-bold">
+            <span className="relative h-2.5 w-2.5"><span className="absolute inset-0 rounded-full bg-signal motion-safe:animate-ping2" /><span className="absolute inset-0 rounded-full bg-signal" /></span>
+            Your decision <span className="ml-auto text-xs font-normal text-graphite">the run is paused</span>
+          </h2>
+          <div className="space-y-4 p-5">
+            {reasons.length > 0 && (
+              <div className="text-sm">
+                <p className="eyebrow mb-1 text-graphite">Why the gate asks you</p>
+                <ul className="space-y-1">{reasons.map((r, i) => <li key={i} className="flex gap-2"><Icon name="gate" className="mt-0.5 h-4 w-4 shrink-0 text-code" />{r}</li>)}</ul>
+              </div>
+            )}
+            <div className="text-sm">
+              <p className="eyebrow mb-1 text-graphite">What the judge found</p>
+              <Issues issues={issues} empty="No problem found." />
+            </div>
+            {adversary.length > 0 && (
+              <div className="rounded-lg border border-rule/80 bg-white p-2.5 text-sm">
+                <p className="flex items-center gap-1.5 font-semibold"><Icon name="target" className="h-4 w-4 text-code" />Adversary's worst case</p>
+                <p className="text-graphite">{adversary[0].scenario.name}: impact at <span className="readout font-semibold text-fail">{adversary[0].impact_speed_kph.toFixed(0)} km/h</span>.</p>
+              </div>
+            )}
+            <label className="block text-sm">
+              <span className="mb-1 block font-semibold">Comment for the agent</span>
+              <textarea value={feedback} onChange={(e) => setFeedback(e.target.value)} rows={3} className="w-full"
+                placeholder="e.g. Add a requirement about unwanted braking of the AEB controller" />
+            </label>
+            <label className="flex items-start gap-2 rounded-lg border border-rule/80 bg-white p-2.5 text-sm">
+              <input type="checkbox" checked={asRule} onChange={(e) => setAsRule(e.target.checked)} className="mt-0.5 h-4 w-4" />
+              <span><span className="flex items-center gap-1 font-semibold"><Icon name="brain" className="h-3.5 w-3.5 text-mem" />Remember as a rule</span><span className="text-xs text-graphite">The memory agent will apply it to every future run.</span></span>
+            </label>
+            <div className="space-y-2 border-t border-rule pt-4">
+              <button className="btn-primary w-full !py-3" disabled={errors > 0 && !changed}
+                onClick={() => onDecide(changed ? { decision: 'edit', requirements: draft, feedback: feedback || undefined, save_as_rule: asRule } : { decision: 'approve', requirements: draft, feedback: feedback || undefined, save_as_rule: asRule })}>
+                <Icon name="check" /> {changed ? 'Approve my edited version' : 'Approve'}
+              </button>
+              <button className="btn-signal w-full" disabled={!feedback.trim()} onClick={() => onDecide({ decision: 'reject', feedback, save_as_rule: asRule })}>
+                <Icon name="back" /> Send back to the agent
+              </button>
+              <p className="text-xs text-graphite">{changed ? 'You edited the draft. ' : ''}{!feedback.trim() ? 'Write a comment to send the draft back. ' : ''}The final version goes through the judge and the simulator one last time.</p>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  )
+}

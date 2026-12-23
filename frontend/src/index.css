@@ -1,0 +1,49 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-paper font-sans text-ink antialiased;
+    background-image: linear-gradient(rgba(15, 27, 46, 0.04) 1px, transparent 1px), linear-gradient(90deg, rgba(15, 27, 46, 0.04) 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+  :focus-visible { @apply outline outline-2 outline-offset-2 outline-trace; }
+  textarea, input, select { @apply rounded-md border border-rule bg-white px-2.5 py-1.5 text-sm text-ink transition-colors hover:border-graphite; }
+  textarea:focus, input:focus, select:focus { @apply border-trace outline-none ring-2 ring-trace/15; }
+  ::selection { background: #FFE2A0; }
+  input[type='range'] { @apply h-1.5 cursor-pointer appearance-none rounded-full border-0 bg-rule p-0 ring-0; accent-color: #0F1B2E; }
+  input[type='range']::-webkit-slider-thumb { @apply h-4 w-4 appearance-none rounded-full border-2 border-white bg-ink shadow; }
+  input[type='range']::-moz-range-thumb { @apply h-4 w-4 rounded-full border-2 border-white bg-ink shadow; }
+}
+
+@layer components {
+  /* Paper surface: documents you read and edit. */
+  .sheet { @apply rounded-xl border border-rule/80 bg-sheet shadow-card; }
+  .sheet-title { @apply flex items-center justify-between gap-3 border-b border-rule/80 px-5 py-3.5 font-display text-[15px] font-bold; }
+  /* Cockpit surface: anything live or simulated. */
+  .cockpit { @apply relative overflow-hidden rounded-xl border border-cockpit-line bg-cockpit text-cockpit-text shadow-lift; background-image: radial-gradient(1200px 300px at 10% -10%, rgba(59, 123, 240, .16), transparent 60%), radial-gradient(800px 260px at 100% 120%, rgba(155, 93, 229, .14), transparent 60%); }
+  .cockpit-grid { background-image: linear-gradient(rgba(201, 213, 234, .05) 1px, transparent 1px), linear-gradient(90deg, rgba(201, 213, 234, .05) 1px, transparent 1px); background-size: 24px 24px; }
+
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold transition duration-150 disabled:cursor-not-allowed disabled:opacity-40 motion-safe:active:translate-y-px; }
+  .btn-primary { @apply btn bg-ink text-white shadow-sm hover:bg-inksoft; }
+  .btn-quiet { @apply btn border border-rule bg-white text-ink hover:border-graphite hover:bg-mist; }
+  .btn-signal { @apply btn bg-signal text-ink shadow-sm hover:brightness-95; }
+  .btn-glow { @apply btn bg-radar text-cockpit shadow-glow hover:brightness-110; }
+  .btn-ghost-dark { @apply btn border border-cockpit-line bg-white/5 text-white hover:bg-white/10; }
+
+  .chip { @apply inline-flex items-center gap-1 rounded-md border border-rule bg-white px-1.5 py-0.5 text-xs text-graphite; }
+  .pill { @apply inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold; }
+  .eyebrow { @apply text-[11px] font-semibold uppercase tracking-[0.14em]; }
+  .stat { @apply rounded-xl border border-rule/80 bg-white p-4; }
+  .skeleton { @apply rounded-md bg-mist motion-safe:animate-pulse; }
+  .readout { @apply font-mono tabular-nums; }
+}
+
+.react-flow__attribution { display: none; }
+.react-flow__edge-text { font-family: 'Instrument Sans', system-ui, sans-serif; }
+.edge-flow { stroke-dasharray: 6 6; animation: flow .9s linear infinite; }
+@keyframes flow { to { stroke-dashoffset: -24; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; } }
+svg .origin-center { transform-box: fill-box; transform-origin: center; }
+.font-mono, pre, code, .readout { font-variant-ligatures: none; font-feature-settings: "liga" 0, "calt" 0; }

@@ -1,0 +1,15 @@
+flowchart TB
+  subgraph ST["Short-term memory (per run)"]
+    S1["Graph state: model, requirements, issues, feedback"]
+    S2[("Checkpoints: SQLite, resumable after restart")]
+    S1 --> S2
+  end
+  subgraph LT["Long-term memory (across runs)"]
+    L1["Semantic: standards and writing rules<br/>loaded from knowledge/*.md"]
+    L2["Episodic: what the human decided<br/>and why"]
+    L3["Procedural: rules the human chose<br/>to remember"]
+  end
+  H(["Human review"]) -->|approve, edit, reject| L2
+  H -->|"remember as a rule"| L3
+  L1 & L2 & L3 -->|similarity search, rules ranked first| R["Requirements agent prompt"]
+  R --> S1

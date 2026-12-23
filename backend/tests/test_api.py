@@ -1,0 +1,70 @@
+import time
+import pytest
+from fastapi.testclient import TestClient
+
+from app.deps import set_container
+from app.main import app
+from tests.conftest import AEB, wait_status
+
+
+@pytest.fixture()
+def client(container):
+    set_container(container)
+    yield TestClient(app)
+    set_container(None)
+
+
+def test_health_examples_parse_sim_memory(client):
+    assert client.get("/api/health").json()["status"] == "ok"
+    assert len(client.get("/api/examples").json()) == 3
+    p = client.post("/api/diagram/parse", json={"source": AEB}).json()
+    assert len(p["model"]["blocks"]) == 7
+    assert client.get("/api/simulate/suite").json()["results"][0]["passed"]
+    assert client.post("/api/simulate", json={"ego_speed_kph": 60}).json()["samples"]
+    item = client.post("/api/memory", json={"kind": "procedural", "text": "Always cite units."}).json()
+    assert client.delete(f"/api/memory/{item['id']}").json()["ok"]
+    assert client.get("/api/memory?kind=semantic").json()
+
+
+def test_run_review_conflict_and_404(client, container):
+    rid = client.post("/api/runs", json={"source": AEB, "title": "t"}).json()["run_id"]
+    wait_status(container.runs, rid, "waiting_review")
+    assert client.get(f"/api/runs/{rid}").json()["pending_review"]
+    assert client.post(f"/api/runs/{rid}/review", json={"decision": "approve"}).status_code == 200
+    wait_status(container.runs, rid, "completed")
+    assert client.post(f"/api/runs/{rid}/review", json={"decision": "approve"}).status_code == 409
+    assert client.get("/api/runs/nope").status_code == 404
+
+
+def test_adversary_and_exports(client, container):
+    m = client.post("/api/adversary", json={"ttc_threshold_s": 0.8}).json()
+    assert len(m["cells"]) == 180 and m["critical_gaps"]
+    assert client.post("/api/adversary", json={"ttc_threshold_s": 99}).status_code == 422
+    rid = client.post("/api/runs", json={"source": AEB, "title": "t", "policy": "always"}).json()["run_id"]
+    wait_status(container.runs, rid, "waiting_review")
+    sysml = client.get(f"/api/runs/{rid}/export/sysml")
+    assert sysml.status_code == 200 and sysml.text.startswith("package")
+    assert client.get(f"/api/runs/{rid}/export/trace").text.startswith("requirementDiagram")
+    assert client.get("/api/runs/nope/export/sysml").status_code == 404
+
+
+def test_video_upload_flow_with_scripted_detector(client, container, tmp_path):
+    from app.vision.service import VideoService
+    from tests.test_vision import ScriptedDetector, make_video
+
+    container.videos = VideoService(container.settings, detector=ScriptedDetector())
+    video = tmp_path / "clip.mp4"
+    make_video(video)
+    with open(video, "rb") as f:
+        vid = client.post("/api/video", files={"file": ("clip.mp4", f, "video/mp4")}, data={"fov_deg": "90", "ego_speed_kph": "50"}).json()["video_id"]
+    end = time.time() + 15
+    while time.time() < end:
+        r = client.get(f"/api/video/{vid}").json()
+        if r["status"] in ("done", "failed"):
+            break
+        time.sleep(0.1)
+    assert r["status"] == "done" and r["summary"]["first_brake_s"] is not None and r["frames"]
+    assert client.get(f"/api/video/{vid}/file").status_code == 200
+    assert client.post("/api/video", files={"file": ("notes.txt", b"hello", "text/plain")}).status_code == 415
+    assert client.post("/api/video", files={"file": ("c.mp4", b"x", "video/mp4")}, data={"fov_deg": "5"}).status_code == 422
+    assert client.get("/api/video/nope").status_code == 404

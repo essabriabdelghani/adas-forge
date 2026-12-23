@@ -1,0 +1,17 @@
+__pycache__/
+.pytest_cache/
+*.pyc
+.env
+backend/data/
+node_modules/
+frontend/dist/
+.venv/
+# Données et gros fichiers
+data/
+*.onnx
+*.mp4
+*.webm
+*.mov
+*.zip
+.vscode/
+.idea/

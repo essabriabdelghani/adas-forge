@@ -1,0 +1,12 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+pydantic>=2.7
+pydantic-settings>=2.3
+python-dotenv>=1.0
+langgraph>=1.0
+langgraph-checkpoint-sqlite>=2.0
+litellm>=1.50
+python-multipart>=0.0.9
+numpy>=1.26
+opencv-python-headless>=4.9
+onnxruntime>=1.18

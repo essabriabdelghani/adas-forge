@@ -1,0 +1,14 @@
+services:
+  backend:
+    build: ./backend
+    env_file: [{ path: ./backend/.env, required: false }]
+    environment:
+      DATA_DIR: /data
+    volumes: [adasforge-data:/data]
+    ports: ["8000:8000"]
+  frontend:
+    build: ./frontend
+    depends_on: [backend]
+    ports: ["8081:80"]
+volumes:
+  adasforge-data:

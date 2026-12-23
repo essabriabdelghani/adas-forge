@@ -1,0 +1,25 @@
+sequenceDiagram
+  actor H as Engineer
+  participant UI as Frontend
+  participant API as FastAPI
+  participant G as LangGraph
+  participant CP as Checkpointer
+  participant J as Judge
+  participant M as Long-term memory
+  H->>UI: Generate requirements
+  UI->>API: POST /api/runs
+  API->>G: start thread (run id)
+  UI-->>API: GET /events (SSE)
+  G->>M: search (blocks, feedback)
+  M-->>G: rules, past reviews, knowledge
+  G->>J: validate drafted requirements
+  J-->>G: issues
+  G->>CP: save state
+  G-->>UI: interrupt (requirements + issues)
+  Note over G,CP: run is paused, nothing is running
+  H->>UI: edit / approve / send back
+  UI->>API: POST /review
+  API->>G: resume with the decision
+  G->>J: re-check the human version
+  G->>M: store episode (+ rule if requested)
+  G-->>UI: run_completed (trace links)

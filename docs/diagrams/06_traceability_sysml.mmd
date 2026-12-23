@@ -1,0 +1,25 @@
+requirementDiagram
+  requirement REQ_001 {
+    id: REQ_001
+    text: Front radar detection range and latency
+    risk: medium
+    verifymethod: test
+  }
+  requirement REQ_003 {
+    id: REQ_003
+    text: AEB controller requests braking below TTC threshold
+    risk: high
+    verifymethod: analysis
+  }
+  element Front_Radar {
+    type: sensor
+  }
+  element AEB_Controller {
+    type: controller
+  }
+  element Scenario_CCRs_50 {
+    type: simulation
+  }
+  Front_Radar - satisfies -> REQ_001
+  AEB_Controller - satisfies -> REQ_003
+  Scenario_CCRs_50 - verifies -> REQ_003

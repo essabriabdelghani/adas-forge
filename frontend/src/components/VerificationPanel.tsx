@@ -1,0 +1,138 @@
+import type { Verification } from '../types'
+import { Icon } from './ui/Icon'
+import { Term } from './ui/Term'
+
+const LABEL: Record<string, React.ReactNode> = {
+  ttc_threshold_s: <>Braking threshold (<Term k="TTC" />)</>, brake_decel_mps2: 'Deceleration', actuation_delay_s: 'Actuation delay', sensor_latency_s: 'Sensing and decision latency',
+}
+const UNIT: Record<string, string> = { ttc_threshold_s: 's', brake_decel_mps2: 'm/s²', actuation_delay_s: 's', sensor_latency_s: 's' }
+const VERDICT = {
+  verified: { label: 'Verified by simulation', cls: 'bg-passsoft text-pass border-pass/40', icon: 'check' as const },
+  failed: { label: 'Fails in simulation', cls: 'bg-failsoft text-fail border-fail/40', icon: 'x' as const },
+  not_simulable: { label: 'Not simulable — review by hand', cls: 'bg-mist text-graphite border-rule', icon: 'eye' as const },
+}
+
+function Donut({ ok, total }: { ok: number; total: number }) {
+  const r = 34, c = 2 * Math.PI * r, frac = total ? ok / total : 0
+  const color = ok === total ? '#16855F' : '#C83A2B'
+  return (
+    <svg viewBox="0 0 88 88" className="h-24 w-24 shrink-0" role="img" aria-label={`${ok} of ${total} scenarios pass`}>
+      <circle cx="44" cy="44" r={r} fill="none" stroke="#E2E8F0" strokeWidth="10" />
+      <circle cx="44" cy="44" r={r} fill="none" stroke={color} strokeWidth="10" strokeLinecap="round" strokeDasharray={`${c * frac} ${c}`} transform="rotate(-90 44 44)" />
+      <text x="44" y="49" textAnchor="middle" fontSize="20" fontWeight="800" fill={color} fontFamily="Bricolage Grotesque, system-ui">{ok}/{total}</text>
+    </svg>
+  )
+}
+
+/** Résultat de l'agent de vérification : le système « pire cas » autorisé par les exigences, simulé sur la suite de scénarios. */
+export function VerificationPanel({ v }: { v: Verification }) {
+  const passed = v.outcomes.filter((o) => o.passed).length
+  const reqs = [...new Set(v.links.map((l) => l.req_id))]
+  const scen = v.outcomes.filter((o) => v.links.some((l) => l.scenario_id === o.scenario_id))
+  const maxImpact = Math.max(1, ...v.outcomes.map((o) => o.impact_speed_kph))
+
+  return (
+    <div className="space-y-6 p-5">
+      <div className="flex flex-wrap items-center gap-5 rounded-xl border border-rule/80 bg-white p-4">
+        <Donut ok={passed} total={v.outcomes.length} />
+        <div className="min-w-[220px] flex-1">
+          <p className={`font-display text-xl font-bold ${v.all_passed ? 'text-pass' : 'text-fail'}`}>{v.all_passed ? 'The physics agrees with your requirements' : 'The physics disagrees with your requirements'}</p>
+          <p className="mt-1 text-sm text-graphite">The verifier builds the <strong>weakest car your requirements still allow</strong> (latest braking, softest brakes, longest delays) and drives it through every scenario. If that car is safe, any compliant car is.</p>
+        </div>
+        <div className="flex gap-2">
+          <span className={`pill ${v.assumed.length ? 'bg-signalsoft text-[#8A5A00]' : 'bg-passsoft text-pass'}`}>{v.assumed.length ? `${v.assumed.length} value${v.assumed.length > 1 ? 's' : ''} assumed` : 'All values from your requirements'}</span>
+        </div>
+      </div>
+
+      {v.suggestion && (
+        <p className="flex gap-2.5 rounded-xl border border-signal/60 bg-signalsoft p-3.5 text-sm"><Icon name="sparkles" className="mt-0.5 h-4 w-4 shrink-0 text-[#9A6500]" /><span><strong>Suggested fix: </strong>{v.suggestion}</span></p>
+      )}
+
+      <div className="grid gap-5 lg:grid-cols-2">
+        <section>
+          <h3 className="mb-1 font-display font-bold">Worst-case car simulated</h3>
+          <p className="mb-3 text-sm text-graphite">Each value comes from a requirement, or is assumed when no requirement states it.</p>
+          <ul className="grid gap-2 sm:grid-cols-2">
+            {Object.entries(v.params).map(([k, val]) => {
+              const assumed = v.assumed.includes(k)
+              return (
+                <li key={k} className={`rounded-xl border bg-white p-3 ${assumed ? 'border-signal/70' : 'border-rule/80'}`}>
+                  <p className="text-xs text-graphite">{LABEL[k] ?? k}</p>
+                  <p className="readout mt-0.5 text-xl font-semibold">{val} <span className="text-sm text-graphite">{UNIT[k]}</span></p>
+                  <p className="mt-1 text-xs">{assumed ? <span className="pill !px-2 !py-0.5 bg-signalsoft text-[#8A5A00]">assumed default</span> : <span className="text-trace">from {v.sources[k]?.join(', ')}</span>}</p>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+        <section>
+          <h3 className="mb-1 font-display font-bold">Scenarios driven</h3>
+          <p className="mb-3 text-sm text-graphite">Rear-end situations inspired by <Term k="NCAP">Euro NCAP</Term>. The bar shows the impact speed when it fails.</p>
+          <ul className="space-y-2">
+            {v.outcomes.map((o) => (
+              <li key={o.scenario_id} className="flex items-center gap-3 rounded-xl border border-rule/80 bg-white px-3 py-2.5 text-sm">
+                <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-white ${o.passed ? 'bg-pass' : 'bg-fail'}`}><Icon name={o.passed ? 'check' : 'x'} className="h-3.5 w-3.5" /></span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium">{o.name}</span>
+                  {o.passed
+                    ? <span className="text-xs text-graphite">Safe · min TTC {o.min_ttc_s.toFixed(2)} s</span>
+                    : <span className="mt-1 flex items-center gap-2"><span className="h-1.5 flex-1 rounded-full bg-failsoft"><span className="block h-full rounded-full bg-fail" style={{ width: `${(o.impact_speed_kph / maxImpact) * 100}%` }} /></span><span className="readout text-xs text-fail">{o.impact_speed_kph.toFixed(0)} km/h</span></span>}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </div>
+
+      {reqs.length > 0 && scen.length > 0 && (
+        <section>
+          <h3 className="mb-1 font-display font-bold">Verification matrix</h3>
+          <p className="mb-3 text-sm text-graphite">Which scenario verifies which requirement — the classic systems-engineering view, generated automatically.</p>
+          <div className="overflow-x-auto rounded-xl border border-rule/80 bg-white">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-rule/80 bg-mist/60 text-left text-xs text-graphite">
+                  <th className="px-3 py-2 font-semibold">Requirement</th>
+                  {scen.map((o) => <th key={o.scenario_id} className="px-2 py-2 text-center font-semibold">{o.name}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {reqs.map((r) => (
+                  <tr key={r} className="border-b border-rule/50 last:border-0">
+                    <td className="px-3 py-2 font-semibold">{r}</td>
+                    {scen.map((o) => {
+                      const l = v.links.find((x) => x.req_id === r && x.scenario_id === o.scenario_id)
+                      return (
+                        <td key={o.scenario_id} className="px-2 py-2 text-center">
+                          {l ? <span className={`inline-grid h-6 w-6 place-items-center rounded-md ${l.passed ? 'bg-passsoft text-pass' : 'bg-failsoft text-fail'}`} title={l.passed ? 'passes' : 'fails'}><Icon name={l.passed ? 'check' : 'x'} className="h-3.5 w-3.5" /></span> : <span className="text-rule">·</span>}
+                        </td>
+                      )
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {v.verdicts.length > 0 && (
+        <section>
+          <h3 className="mb-1 font-display font-bold">Verdict per requirement</h3>
+          <p className="mb-3 text-sm text-graphite">Requirements without a physical quantity cannot be simulated: they stay for your review.</p>
+          <ul className="grid gap-2 md:grid-cols-2">
+            {v.verdicts.map((d) => {
+              const s = VERDICT[d.status]
+              return (
+                <li key={d.req_id} className={`flex gap-3 rounded-xl border p-3 text-sm ${s.cls}`}>
+                  <Icon name={s.icon} className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span className="min-w-0"><span className="font-semibold">{d.req_id} · {s.label}</span><span className="block text-xs text-ink/70">{d.detail}</span></span>
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      )}
+    </div>
+  )
+}
