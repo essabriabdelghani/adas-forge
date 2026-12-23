@@ -8,6 +8,8 @@ Draw (or paste) a Mermaid block diagram of an automotive function such as AEB. A
 This repository contains **steps 0 to 8** of the plan. Everything runs offline with a built-in mock LLM, so you can try it without an API key.
 
 ## Quick start
+![Démo AEB](docs/architecture.md)
+![Démo AEB](docs/ui-ux-design.md)
 
 ```bash
 # Backend (Python 3.11+)
