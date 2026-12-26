@@ -10,8 +10,7 @@ Draw (or paste) a Mermaid block diagram of an automotive function such as AEB. A
 The built-in mock supports offline workflow tests. Live providers and uncached video detectors require separate setup.
 
 ## Quick start
-![Démo AEB](docs/architecture.md)
-![Démo AEB](docs/ui-ux-design.md)
+[Architecture](docs/architecture.md) · [Interface](docs/ui-ux-design.md) · [AEB equations, scenarios and validation](docs/aeb-physics.md)
 
 ```bash
 # Backend (Python 3.11+)
@@ -46,7 +45,7 @@ All calls go through [LiteLLM](https://docs.litellm.ai), so changing provider ne
 3. Review the scenario results and individual tests. Save any edits, wait for the new checks, then enter your name and approve the exact revision. Download the full evidence from Traceability.
 4. Generate again: the rule is recalled from long-term memory (see *Long-term memory* tab) and the false-activation requirement appears **without any comment**.
 5. Pick **Incomplete model (judge demo)**: the judge refuses to start the agents and lists the structural errors.
-6. Open **AEB simulation**, raise the ego speed, and click **Run the scenario suite**: the 80 km/h case fails, which is exactly the kind of limit a requirement review should surface.
+6. Open **Verification → Simulator → Compare all presets**. Select a row to replay a recorded execution. Change mass, friction, grade or response times and download the new evidence JSON.
 
 ## Video replay (real footage)
 
@@ -79,7 +78,7 @@ Architecture diagrams (context, state machine, HITL sequence, memory, data model
 
 ## Honest limits
 
-- The simulator is a 1D kinematic AEB model, not a physics engine. Scenario values are indicative and inspired by Euro NCAP families, not copies of the protocols.
+- The longitudinal AEB model includes force and grip limits, pressure rise, delays, grade and target motion. The 12 engineering cases are illustrative. No vehicle certification or protocol compliance is claimed.
 - `backend/knowledge/adas_basics.md` holds short paraphrased starter notes. Verify them against ISO 26262, ISO 21448 and UN R152 before relying on them.
 - ASIL values proposed by the agents are drafts for the human to challenge, not a hazard analysis.
 - The parser handles the common `flowchart` syntax (nodes, chains, groups, labels, classes), not every Mermaid feature.
@@ -91,4 +90,4 @@ Architecture diagrams (context, state machine, HITL sequence, memory, data model
 
 ## API at a glance
 
-`GET/POST /api/runs` · `GET /api/runs/{id}/history` · `GET /api/runs/{id}` · `GET /api/runs/{id}/events` (SSE) · `POST /api/runs/{id}/review` · `POST /api/diagram/parse` · `POST /api/simulate` · `GET /api/simulate/suite` · `POST /api/adversary` · `GET /api/runs/{id}/export/sysml` · `GET /api/runs/{id}/export/trace` · `GET/POST/DELETE /api/memory` · `GET /api/health`. Interactive docs at `/docs`.
+`GET/POST /api/runs` · `GET /api/runs/{id}/history` · `GET /api/runs/{id}` · `GET /api/runs/{id}/events` (SSE) · `POST /api/runs/{id}/review` · `POST /api/diagram/parse` · `POST /api/simulate` · `POST /api/simulate/preview` · `GET /api/simulate/scenarios` · `GET/POST /api/simulate/suite` · `GET /api/simulations` · `GET /api/simulations/{id}` · `POST /api/adversary` · `GET /api/runs/{id}/export/sysml` · `GET /api/runs/{id}/export/trace` · `GET/POST/DELETE /api/memory` · `GET /api/health`. Interactive docs at `/docs`.

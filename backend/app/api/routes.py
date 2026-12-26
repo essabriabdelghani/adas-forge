@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
@@ -15,7 +16,7 @@ from app.examples import EXAMPLES
 from app.export.sysml import to_sysml_v2
 from app.export.trace import to_requirement_diagram
 from app.judge.adversary import risk_map
-from app.judge.aeb_sim import SUITE, run_suite, simulate
+from app.judge.aeb_sim import ENGINEERING_SUITE, run_suite, simulate
 from app.judge.mermaid_parser import parse_mermaid
 from app.judge.model_checker import check_model
 from app.engineering import RunConflict, RunNotFound
@@ -127,12 +128,42 @@ async def events(run_id: str, request: Request, after: int = 0):
 
 @router.post("/simulate")
 def sim(sc: Scenario):
-    return simulate(sc)
+    return c().runs.history.save_simulations([simulate(sc)])[0]
+
+
+@router.post("/simulate/preview")
+def preview(sc: Scenario):
+    """Compute the overview replay without adding a run to engineering history."""
+    return {**simulate(sc).model_dump(mode="json"), "executed_at": time.time()}
+
+
+@router.get("/simulate/scenarios")
+def scenarios():
+    return ENGINEERING_SUITE
 
 
 @router.get("/simulate/suite")
+def preview_suite():
+    """Keep the original read-only endpoint safe for prefetching."""
+    return {"scenarios": ENGINEERING_SUITE, "results": [preview(sc) for sc in ENGINEERING_SUITE]}
+
+
+@router.post("/simulate/suite")
 def suite():
-    return {"scenarios": SUITE, "results": run_suite()}
+    return {"scenarios": ENGINEERING_SUITE, "results": c().runs.history.save_simulations(run_suite())}
+
+
+@router.get("/simulations")
+def recent_simulations():
+    return c().runs.history.recent_simulations()
+
+
+@router.get("/simulations/{simulation_id}")
+def saved_simulation(simulation_id: str):
+    try:
+        return c().runs.history.simulation(simulation_id)
+    except RunNotFound:
+        raise HTTPException(404, "Unknown simulation")
 
 
 @router.get("/memory")
@@ -157,7 +188,7 @@ def delete_memory(item_id: str):
 @router.post("/adversary")
 def adversary(body: AdversaryIn):
     params = body.model_dump(exclude={"obstacle_speed_kph"})
-    return risk_map(params, body.obstacle_speed_kph)
+    return {**risk_map(params, body.obstacle_speed_kph).model_dump(mode="json"), "executed_at": time.time()}
 
 
 def _export_inputs(run_id: str):

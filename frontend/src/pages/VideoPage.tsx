@@ -189,27 +189,27 @@ export function VideoPage({ run }: { run: Run }) {
             <Stat icon="eye" label="Vehicle ahead seen" value={`${Math.round((s.frames_with_target / Math.max(s.frames_analyzed, 1)) * 100)}%`} hint={`${s.frames_with_target} of ${s.frames_analyzed} frames${Object.keys(s.labels).length ? ` · detected: ${Object.entries(s.labels).map(([k, n]) => `${k} ×${n}`).join(', ')}` : ' · nothing detected'}`} />
             <Stat icon="clock" label="Minimum time-to-collision" value={s.min_ttc_s !== null ? `${s.min_ttc_s.toFixed(1)} s` : '–'} tone={s.min_ttc_s !== null && s.min_ttc_s < result.params.ttc_threshold_s ? 'fail' : 'ink'} />
             <Stat icon="zap" label="First braking request" value={s.first_brake_s !== null ? `${s.first_brake_s.toFixed(1)} s` : 'None'} tone={s.first_brake_s !== null ? 'signal' : 'pass'}
-              hint={s.first_brake_s === null ? 'The AEB never had to act' : s.distance_at_brake_m !== null ? `at ${s.distance_at_brake_m.toFixed(0)} m, TTC ${s.ttc_at_brake_s?.toFixed(1)} s` : 'Braking was requested'} />
-            <Stat icon="gauge" label="Physics check" value={s.what_if ? (s.what_if.collided ? `Impact ${s.what_if.impact_speed_kph.toFixed(0)} km/h` : 'No collision') : '–'} tone={s.what_if ? (s.what_if.collided ? 'fail' : 'pass') : 'ink'}
+              hint={s.first_brake_s === null ? 'No brake request was recorded' : s.distance_at_brake_m !== null ? `at ${s.distance_at_brake_m.toFixed(0)} m, TTC ${s.ttc_at_brake_s?.toFixed(1)} s` : 'Braking was requested'} />
+            <Stat icon="gauge" label="Physics check" value={s.what_if?.simulation?.outcome === 'horizon' ? 'Inconclusive' : s.what_if ? (s.what_if.collided ? `Impact ${s.what_if.impact_speed_kph.toFixed(0)} km/h` : 'No collision') : '–'} tone={s.what_if?.simulation?.outcome === 'horizon' ? 'signal' : s.what_if ? (s.what_if.collided ? 'fail' : 'pass') : 'ink'}
               hint={s.what_if ? `from ${s.what_if.initial_gap_m} m, ego ${s.what_if.ego_kph} km/h, vehicle ${s.what_if.obstacle_kph} km/h` : 'Needs a closing vehicle'} />
           </div>
-          {s.what_if && (
+          {s.what_if && s.what_if.simulation?.outcome !== 'horizon' && (
             <Card title="What the AEB changes in this situation" icon="car">
               <div className="grid gap-4 p-5 sm:grid-cols-[1fr_auto_1fr] sm:items-center">
                 <div className={`rounded-xl border-2 p-4 ${s.what_if.without_aeb.collided ? 'border-fail/50 bg-failsoft' : 'border-pass/50 bg-passsoft'}`}>
                   <p className="text-sm text-graphite">Without AEB</p>
-                  <p className={`font-display text-2xl font-bold ${s.what_if.without_aeb.collided ? 'text-fail' : 'text-pass'}`}>{s.what_if.without_aeb.collided ? `Collision at ${s.what_if.without_aeb.impact_speed_kph.toFixed(0)} km/h` : 'No collision'}</p>
+                  <p className={`font-display text-2xl font-bold ${s.what_if.without_aeb.collided ? 'text-fail' : 'text-pass'}`}>{s.what_if.without_aeb.collided ? `Collision at ${s.what_if.without_aeb.impact_speed_kph.toFixed(0)} km/h` : 'No contact within the model window'}</p>
                 </div>
                 <Icon name="arrow" className="mx-auto hidden h-6 w-6 text-graphite sm:block" />
                 <div className={`rounded-xl border-2 p-4 ${s.what_if.collided ? 'border-fail/50 bg-failsoft' : 'border-pass/50 bg-passsoft'}`}>
                   <p className="text-sm text-graphite">With AEB (selected parameters)</p>
-                  <p className={`font-display text-2xl font-bold ${s.what_if.collided ? 'text-fail' : 'text-pass'}`}>{s.what_if.collided ? `Collision at ${s.what_if.impact_speed_kph.toFixed(0)} km/h` : 'No collision'}</p>
+                  <p className={`font-display text-2xl font-bold ${s.what_if.collided ? 'text-fail' : 'text-pass'}`}>{s.what_if.collided ? `Collision at ${s.what_if.impact_speed_kph.toFixed(0)} km/h` : 'No contact within the model window'}</p>
                 </div>
               </div>
               <p className="border-t border-rule px-5 py-3 text-sm text-graphite">
-                {s.what_if.without_aeb.collided && !s.what_if.collided ? 'The AEB avoids the collision that would otherwise happen.'
-                  : s.what_if.without_aeb.collided ? `The AEB lowers the impact speed by ${(s.what_if.without_aeb.impact_speed_kph - s.what_if.impact_speed_kph).toFixed(0)} km/h but does not avoid the collision: increase the braking threshold or the deceleration in your requirements.`
-                  : 'There is no collision either way: the vehicle ahead is not a threat in this footage. Raise the what-if speed to stress the system.'}
+                {s.what_if.without_aeb.collided && !s.what_if.collided ? 'Only the simulated unbraked trajectory reaches contact.'
+                  : s.what_if.without_aeb.collided ? `Both trajectories reach contact. Modeled impact speed reduction is ${(s.what_if.without_aeb.impact_speed_kph - s.what_if.impact_speed_kph).toFixed(1)} km/h.`
+                  : 'The unbraked trajectory has no contact in this model window.'}
                 {' '}Situation: gap {s.what_if.initial_gap_m} m, ego {s.what_if.ego_kph} km/h, vehicle ahead {s.what_if.obstacle_kph} km/h.
               </p>
             </Card>

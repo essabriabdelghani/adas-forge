@@ -4,10 +4,12 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+import uuid
 from contextlib import closing, contextmanager
 from pathlib import Path
 
 from app.domain.revisions import changes
+from app.domain.simulation import SimResult
 
 
 class RunNotFound(KeyError):
@@ -47,7 +49,36 @@ class EngineeringStore:
                     finished_at REAL, reviewed_evidence TEXT NOT NULL, final_evidence TEXT,
                     FOREIGN KEY(run_id, revision) REFERENCES revisions(run_id, revision));
                 CREATE INDEX IF NOT EXISTS reviews_by_revision ON reviews(run_id,revision);
+                CREATE TABLE IF NOT EXISTS simulations(
+                    id TEXT PRIMARY KEY, executed_at REAL NOT NULL, scenario_id TEXT NOT NULL,
+                    simulator TEXT NOT NULL, outcome TEXT NOT NULL, payload TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS simulations_by_time ON simulations(executed_at DESC);
             """)
+
+    def save_simulations(self, results: list[SimResult]) -> list[dict]:
+        """Keep execution metadata out of deterministic solver and approval comparisons."""
+        saved = []
+        with self._connection() as db:
+            for result in results:
+                sid, timestamp = uuid.uuid4().hex, time.time()
+                payload = result.model_dump(mode="json")
+                db.execute("INSERT INTO simulations VALUES(?,?,?,?,?,?)",
+                           (sid, timestamp, result.scenario.id, result.simulator, result.outcome, _json(payload)))
+                saved.append({**payload, "simulation_id": sid, "executed_at": timestamp})
+        return saved
+
+    def recent_simulations(self) -> list[dict]:
+        with self._connection() as db:
+            return [dict(row) for row in db.execute(
+                "SELECT id AS simulation_id,executed_at,scenario_id,simulator,outcome FROM simulations "
+                "ORDER BY executed_at DESC, rowid DESC LIMIT 50")]
+
+    def simulation(self, sid: str) -> dict:
+        with self._connection() as db:
+            row = db.execute("SELECT executed_at,payload FROM simulations WHERE id=?", (sid,)).fetchone()
+        if row is None:
+            raise RunNotFound(sid)
+        return {**json.loads(row["payload"]), "simulation_id": sid, "executed_at": row["executed_at"]}
 
     @contextmanager
     def _connection(self):

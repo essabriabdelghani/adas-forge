@@ -194,7 +194,7 @@ export default function App() {
           </div>
 
           <footer className="mt-12 border-t border-rule/70 pt-4 text-xs text-graphite">
-            ADAS-Forge · requirements drafted by AI, checked by code, decided by people. Simulation values are indicative (1D kinematic model), not a homologation test.
+            ADAS-Forge · requirements drafted by AI, checked by code, decided by people. Longitudinal simulation for engineering studies only. Results do not certify vehicle safety.
           </footer>
         </div>
       </main>

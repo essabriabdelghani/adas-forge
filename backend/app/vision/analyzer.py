@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 import statistics
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -153,10 +154,11 @@ def _summary(frames: list[VideoFrame], params: VideoParams, first_cmd: float | N
                 "ttc_threshold_s": params.ttc_threshold_s, "sensor_latency_s": params.sensor_latency_s,
                 "actuation_delay_s": params.actuation_delay_s, "brake_decel_mps2": params.brake_decel_mps2})
             r = simulate(sc, record=False)
-            r0 = simulate(sc.model_copy(update={"brake_decel_mps2": 0.0}), record=False)  # même situation sans AEB : le freinage n'a aucun effet
-            what_if = {"initial_gap_m": round(gap, 1), "ego_kph": params.ego_speed_kph, "obstacle_kph": round(obstacle, 1),
+            what_if = {"executed_at": time.time(), "simulation": r.model_dump(mode="json", exclude={"samples"}),
+                       "initial_gap_m": round(gap, 1), "ego_kph": params.ego_speed_kph, "obstacle_kph": round(obstacle, 1),
                        "collided": r.collided, "impact_speed_kph": r.impact_speed_kph, "min_ttc_s": r.min_ttc_s,
-                       "without_aeb": {"collided": r0.collided, "impact_speed_kph": r0.impact_speed_kph}}
+                       "without_aeb": {"collided": r.metrics.baseline_collision,
+                                       "impact_speed_kph": r.metrics.baseline_impact_kph}}
         except ValueError:
             notes.append("The physics check could not be computed from this footage.")
     return VideoSummary(frames_analyzed=len(frames), frames_with_target=len(with_target), frames_with_detections=len(with_dets), labels=labels, min_ttc_s=min(ttc_vals) if ttc_vals else None,

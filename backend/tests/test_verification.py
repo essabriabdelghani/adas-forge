@@ -1,3 +1,5 @@
+import pytest
+
 from app.domain.models import Requirement
 from app.examples import EXAMPLES
 from app.export.trace import to_requirement_diagram
@@ -96,10 +98,23 @@ def test_verification_passes_a_safe_set_and_follows_the_suggestion():
     assert verify(good_set(str(bad.suggested_ttc_s)), MODEL).all_passed  # la suggestion est bien suffisante
 
 
+def test_nearly_matched_speeds_keep_critical_gap_search_inside_ttc_window():
+    lead = 20 - 1e-8
+    gap = critical_gaps({}, obstacle_kph=lead)[0]
+    assert gap["ego_kph"] == 20
+    assert 0 < gap["min_safe_gap_m"] < (20 - lead) / 3.6 * 1.6
+
+
 def test_adversary_finds_failures_and_a_monotonic_boundary():
     weak = {"ttc_threshold_s": 0.5, "sensor_latency_s": 0.2, "actuation_delay_s": 0.3, "brake_decel_mps2": 5.0}
     assert worst_cases(weak) and worst_cases(weak)[0].impact_speed_kph > 0
-    gaps = [g["min_safe_gap_m"] for g in critical_gaps(weak) if g["min_safe_gap_m"]]
-    assert gaps == sorted(gaps)  # plus on roule vite, plus il faut de distance
+    assert all(g["min_safe_gap_m"] is None for g in critical_gaps(weak))
     m = risk_map(weak)
-    assert len(m.cells) == 12 * 15 and any(c.collided for c in m.cells) and any(not c.collided for c in m.cells)
+    # The entire 0.5 s TTC budget is consumed by delay. The old 20 s cut-off
+    # incorrectly reported distant targets as passes before contact occurred.
+    assert len(m.cells) == 12 * 15 and all(c.collided for c in m.cells)
+    assert all(c.impact_kph == pytest.approx(c.ego_kph) for c in m.cells)
+    nominal = risk_map({"ttc_threshold_s": 1.6})
+    assert any(c.collided for c in nominal.cells) and any(not c.collided for c in nominal.cells)
+    gaps = [g["min_safe_gap_m"] for g in nominal.critical_gaps if g["min_safe_gap_m"] is not None]
+    assert len(gaps) > 1 and gaps == sorted(gaps)

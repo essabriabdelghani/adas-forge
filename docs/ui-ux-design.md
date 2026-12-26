@@ -74,38 +74,18 @@ journey
 
 Keyboard-reachable glossary (`focus-within`), `aria-live` on the timeline and status, radiogroups for exclusive choices, `prefers-reduced-motion` disables autoplay and animations, contrast-checked text on both surfaces, code ligatures disabled so `-->` stays `-->`.
 
-## 7. Second pass: a simulator anyone can read
+## 7. Longitudinal AEB dashboard
 
-The first redesign showed the simulator; this pass makes it *explain itself*, so someone who runs the project for the first time understands why a scenario crashes and what would fix it. Nothing in the physics changed: every number is read from the `SimResult` the backend returns.
+In **Verification → Simulator**, `SimulationPanel` loads the scenario catalog from the backend. The controls group traffic, vehicle and road, AEB stages, response delays and integration settings. Changing an input runs a new experiment. **Load revision parameters** copies the selected revision's controller inputs into the experiment.
 
-| Question a visitor asks | Answer on screen | Component |
-|---|---|---|
-| "Where do I start?" | Five presets (City, Urban, Slower car ahead, Highway, Wet road) | `SimulationPanel` |
-| "What do the sliders mean?" | Two groups (*the situation* / *the AEB system*), a one-line hint under each slider, and new sliders for sensing latency and actuation delay (they used to be hidden) | `SimulationPanel` |
-| "What happened, and when?" | A phase bar (cruising → latency → actuation → braking) with a playhead, and four moments (danger detected, AEB decides, brakes bite, impact/safe). Click a moment to jump the replay there | `SimExplainer.StoryTimeline`, `RoadScene` `seek` prop |
-| "Why did it crash?" | The initial gap split into *before danger / reaction delay / braking / margin* (or a hatched *missing* segment), plus one plain-language sentence | `SimExplainer.DistanceBudget` |
-| "What would fix it?" | One-click experiments: brake earlier, stronger brakes, drive slower, faster reactions. Each re-runs the real simulator | `SimExplainer.DistanceBudget` |
-| "Does my run pass?" | *Load revision parameters* loads the AEB values the agents produced | `VerifyPage` → `SimulationPanel verified` |
+**Compare all presets** executes the twelve [documented cases](aeb-physics.md#recorded-comparison). Each row shows the outcome, input values, request timing, braking performance, clearance and relative impact speed. Selecting a row or a saved execution restores the recorded samples. A time limit leaves the result inconclusive.
 
-The gap and speed curves are still there, folded under **Engineering view** for experts.
+- `RoadScene` replays recorded vehicle and target motion, including lead braking and crossing occupancy.
+- `StoryTimeline` seeks to measured events, including warning, partial and emergency requests, and force onset.
+- `MotionPlots` synchronizes the speed, deceleration and longitudinal gap charts with the replay.
+- `DistanceBudget` separates the distance before force onset from travel under braking. It compares relative impact speed with an unbraked trajectory.
 
-```mermaid
-sequenceDiagram
-  participant U as Visitor
-  participant P as Presets / sliders
-  participant S as /api/simulate (unchanged)
-  participant R as Road replay
-  participant E as Explainer
-  U->>P: pick "Highway"
-  P->>S: Scenario
-  S-->>R: SimResult (samples, brake_start_s)
-  S-->>E: same SimResult
-  E-->>U: "Why it crashes: 0.6 m missing"
-  U->>E: click "Stronger brakes"
-  E->>P: brake_decel 8 → 9.5
-  P->>S: Scenario
-  S-->>U: "No collision, 4.2 m to spare"
-```
+The execution record shows model version, timestep, timestamp, ID and consistency checks. **Evidence JSON** exports the complete interactive result. These experiments cannot approve requirements.
 
 ### Finishing touches (fluid, professional)
 - **Page transitions**: each view fades and rises in (`animate-rise`, turned off with reduced motion).

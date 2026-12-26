@@ -4,6 +4,9 @@ from fastapi.testclient import TestClient
 
 from app.deps import set_container
 from app.main import app
+from app.domain.simulation import MODEL_VERSION
+from app.engineering import EngineeringStore
+from app.judge.aeb_sim import ENGINEERING_SUITE
 from tests.conftest import AEB, wait_status
 
 
@@ -24,6 +27,41 @@ def test_health_examples_parse_sim_memory(client):
     item = client.post("/api/memory", json={"kind": "procedural", "text": "Always cite units."}).json()
     assert client.delete(f"/api/memory/{item['id']}").json()["ok"]
     assert client.get("/api/memory?kind=semantic").json()
+
+
+def test_previews_do_not_create_engineering_records(client):
+    suite = client.get("/api/simulate/suite").json()
+    assert len(suite["results"]) == len(ENGINEERING_SUITE)
+    result = suite["results"][1]
+    preview = client.post("/api/simulate/preview", json=result["scenario"]).json()
+    assert preview["samples"] == result["samples"]
+    assert preview["metrics"] == result["metrics"]
+    assert preview["executed_at"] > 0 and result["executed_at"] > 0
+    assert "simulation_id" not in preview and "simulation_id" not in result
+    assert client.get("/api/simulations").json() == []
+
+
+def test_simulations_replay_from_persistent_history(client, container):
+    cases = client.get("/api/simulate/scenarios").json()
+    assert len(cases) == len(ENGINEERING_SUITE)
+    assert client.get("/api/simulations").json() == []
+    suite = client.post("/api/simulate/suite", json={}).json()
+    assert suite["scenarios"] == cases
+    summaries = client.get("/api/simulations").json()
+    assert {s["simulation_id"] for s in summaries} == {r["simulation_id"] for r in suite["results"]}
+    db = EngineeringStore(container.runs.history.path)
+    for scenario, result in zip(cases, suite["results"], strict=True):
+        assert result["scenario"] == scenario and result["simulator"] == MODEL_VERSION
+        assert result["executed_at"] > 0 and result["checks"]
+        sid = result["simulation_id"]
+        assert client.get(f"/api/simulations/{sid}").json() == db.simulation(sid) == result
+    prior = suite["results"][4]
+    replay = client.post("/api/simulate", json=prior["scenario"]).json()
+    assert replay["simulation_id"] != prior["simulation_id"]
+    assert replay["samples"] == prior["samples"] and replay["metrics"] == prior["metrics"]
+    assert client.get("/api/simulations/missing").status_code == 404
+    assert client.post("/api/simulate", json={"mass_kg": -1}).status_code == 422
+    assert len(db.recent_simulations()) == len(cases) + 1
 
 
 def test_run_review_conflict_and_404(client, container):

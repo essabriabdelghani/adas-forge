@@ -1,4 +1,4 @@
-import type { EngineeringHistory, RunSummary, Decision, Example, Health, Issue, MemoryItem, Policy, RiskMap, Scenario, SimResult, Snapshot, SystemModel, VideoParams, VideoResult, Detectors } from './types'
+import type { SimulationPreview, SimulationRecord, EngineeringHistory, RunSummary, Decision, Example, Health, Issue, MemoryItem, Policy, RiskMap, Scenario, SimResult, Snapshot, SystemModel, VideoParams, VideoResult, Detectors } from './types'
 
 export const API = import.meta.env.VITE_API_URL ?? ''
 
@@ -22,7 +22,11 @@ export const api = {
   getRun: (id: string) => call<Snapshot>(`/runs/${id}`),
   review: (id: string, d: Decision) => call<{ ok: boolean }>(`/runs/${id}/review`, post(d)),
   simulate: (s: Partial<Scenario>) => call<SimResult>('/simulate', post(s)),
-  suite: () => call<{ results: SimResult[] }>('/simulate/suite'),
+  preview: (s: Partial<Scenario>) => call<SimulationPreview>('/simulate/preview', post(s)),
+  scenarios: () => call<Scenario[]>('/simulate/scenarios'),
+  suite: () => call<{ results: SimResult[] }>('/simulate/suite', post({})),
+  savedSimulation: (id: string) => call<SimResult>(`/simulations/${id}`),
+  simulations: () => call<(SimulationRecord & {scenario_id: string})[]>('/simulations'),
   adversary: (params: Record<string, number>, obstacle_speed_kph: number) => call<RiskMap>('/adversary', post({ ...params, obstacle_speed_kph })),
   exportText: async (id: string, kind: 'sysml' | 'trace') => {
     const res = await fetch(`${API}/api/runs/${id}/export/${kind}`)

@@ -60,7 +60,7 @@ The writing ruleset `requirements/v1` records a pass or failure at each executed
 
 The AEB profile currently recognizes a controller whose ID or label contains the word AEB or the phrase automatic emergency braking. Other profiles remain blocked and receive no AEB verdict. Invalid extracted parameters produce V001. Missing values are listed as assumptions and block approval. Missing, duplicate or mismatched scenario results produce V002. Their partial evidence is saved and the suite cannot confer a pass.
 
-The system suite records the scenario parameters, simulator identifier, time step, horizon, collision outcome, relative impact speed, minimum TTC and brake request time. The existing four illustrative cases use a 10 ms step and 20 s horizon. Their outcomes retain the documented limitations of the discrete 1D simulator, including time-step sensitivity and finite-horizon behavior. The seeded adversarial search remains exploratory. Review its results separately from the fixed acceptance suite.
+The system suite records the scenario parameters, simulator identifier, time step, horizon, collision outcome, relative impact speed, minimum TTC and brake request time. The existing four illustrative cases use a 10 ms step and 20 s horizon. The [v2 longitudinal model](aeb-physics.md) reports vehicle and road inputs, calculated metrics and consistency checks. An unresolved horizon blocks approval. The separate `simulations` table stores interactive executions and comparison runs. The seeded adversarial search remains exploratory. Review its results separately from the fixed acceptance suite.
 
 ### Individual test aeb.ttc-request/v1
 
@@ -78,9 +78,9 @@ Other obligations retain the legacy `not_simulable` status, displayed as unteste
 
 From `backend`, run `python -m pytest -q`. The review-history tests exercise actual graph interrupts, the SQLite store and service reconstruction using temporary databases. They select the built-in offline writer. From `frontend`, run `npm ci` followed by `npm run build` for TypeScript and production bundling.
 
-### Observed offline run
+### Historical P0.1 run using aeb-1d/v1
 
-The AEB fusion regression used the existing offline writer, the deterministic validator, the 1D simulator and temporary SQLite databases. The reviewer in this run was a test fixture. This record documents a workflow test only.
+These historical numbers predate the P0.2 brake ramp. The AEB fusion regression used the existing offline writer, the deterministic validator, the 1D simulator and temporary SQLite databases. The reviewer in this run was a test fixture. This record documents a workflow test only.
 
 | Revision | Origin | REQ-004 version | TTC threshold | Collision cases passed | Result |
 | --- | --- | --- | --- | --- | --- |

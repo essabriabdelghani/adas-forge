@@ -22,9 +22,34 @@ export interface Snapshot {
 export interface Scenario {
   id: string; name: string; ego_speed_kph: number; obstacle_distance_m: number; obstacle_speed_kph: number
   sensor_latency_s: number; actuation_delay_s: number; brake_decel_mps2: number; ttc_threshold_s: number
+  target: 'vehicle' | 'braking_vehicle' | 'pedestrian'
+  lead_brake_s: number; lead_decel_mps2: number; crossing_start_s: number; crossing_width_m: number; pedestrian_speed_mps: number
+  mass_kg: number; friction_mu: number; grade_pct: number; max_brake_force_n: number; sensor_range_m: number
+  reaction_time_s: number; pressure_rise_s: number; warning_lead_s: number; partial_lead_s: number; partial_fraction: number
+  step_s: number; horizon_s: number
 }
-export interface SimSample { t: number; gap_m: number; ego_kph: number; obstacle_kph: number; ttc_s: number; braking: boolean }
-export interface SimResult { scenario: Scenario; collided: boolean; impact_speed_kph: number; min_ttc_s: number; brake_start_s: number | null; passed: boolean; samples: SimSample[] }
+export type Outcome = 'collision' | 'stopped' | 'speed_matched' | 'non_closing' | 'cleared' | 'horizon'
+export interface SimSample {
+  t: number; gap_m: number; ego_kph: number; obstacle_kph: number; ttc_s: number; braking: boolean
+  ego_x_m: number; obstacle_x_m: number; target_in_path: boolean; lateral_m: number | null
+  acceleration_mps2: number; pressure: number; brake_force_n: number; phase: 'monitoring' | 'warning' | 'partial' | 'emergency'
+}
+export interface SimMetrics {
+  initial_speed_mps: number; initial_speed_kph: number; detection_s: number | null; detection_ttc_s: number | null
+  warning_s: number | null; partial_request_s: number | null; emergency_request_s: number | null
+  brake_onset_s: number | null; brake_response_s: number | null; peak_decel_mps2: number
+  available_brake_force_n: number; peak_brake_force_n: number; min_gap_m: number; remaining_gap_m: number
+  distance_m: number; braking_distance_m: number; stopping_distance_m: number | null; stopping_time_s: number | null
+  duration_s: number; final_speed_kph: number; baseline_collision: boolean; baseline_impact_kph: number
+  impact_reduction_kph: number | null; effectiveness_pct: number | null
+}
+export interface SimulationRecord { simulation_id: string; executed_at: number; simulator: string; outcome: Outcome }
+export interface SimResult extends SimulationRecord {
+  scenario: Scenario; collided: boolean; impact_speed_kph: number; min_ttc_s: number; brake_start_s: number | null
+  passed: boolean; samples: SimSample[]; step_s: number; horizon_s: number; metrics: SimMetrics
+  checks: { rule: string; passed: boolean }[]
+}
+export type SimulationPreview = Omit<SimResult, 'simulation_id'>
 export type MemoryKind = 'semantic' | 'episodic' | 'procedural'
 export interface MemoryItem { id: string; kind: MemoryKind; text: string; meta: Record<string, any>; created_at: number; score?: number }
 export interface Example { id: string; title: string; source: string }
@@ -33,14 +58,14 @@ export interface Decision { gate_id: number; reviewer: string; revision: number;
 
 export type Policy = 'always' | 'conditional'
 export interface ReqVerdict { req_id: string; requirement_uid: string; version: number; status: 'verified' | 'failed' | 'incomplete' | 'not_simulable'; detail: string; scenario_ids: string[] }
-export interface ScenarioOutcome { scenario_id: string; name: string; passed: boolean; impact_speed_kph: number; min_ttc_s: number }
+export interface ScenarioOutcome { scenario_id: string; name: string; passed: boolean; impact_speed_kph: number; min_ttc_s: number; outcome?: Outcome; metrics?: SimMetrics }
 export interface Verification {
   params: Record<string, number>; sources: Record<string, string[]>; assumed: string[]; outcomes: ScenarioOutcome[]
   verdicts: ReqVerdict[]; links: { scenario_id: string; req_id: string; requirement_uid: string; version: number; passed: boolean; test: string; expected_s: number; observed_s: number | null; tolerance_s: number }[]; all_passed: boolean
   suggestion: string | null; suggested_ttc_s: number | null
 }
 export interface WorstCase { scenario: Scenario; impact_speed_kph: number }
-export interface RiskCell { ego_kph: number; gap_m: number; collided: boolean; impact_kph: number; min_ttc_s: number }
+export interface RiskCell { scenario: Scenario; ego_kph: number; gap_m: number; collided: boolean; impact_kph: number; min_ttc_s: number; outcome: Outcome; horizon_s: number }
 export interface RiskMap {
   obstacle_speed_kph: number; params: Record<string, number>; cells: RiskCell[]; worst: WorstCase[]
   critical_gaps: { ego_kph: number; min_safe_gap_m: number | null; ideal_gap_m: number }[]
@@ -53,7 +78,7 @@ export interface VideoParams { ego_speed_kph: number; fov_deg: number; lane_mode
 export interface VideoSummary {
   frames_analyzed: number; frames_with_target: number; frames_with_detections: number; labels: Record<string, number>; min_ttc_s: number | null; first_brake_s: number | null
   distance_at_brake_m: number | null; ttc_at_brake_s: number | null; notes: string[]
-  what_if: { initial_gap_m: number; ego_kph: number; obstacle_kph: number; collided: boolean; impact_speed_kph: number; min_ttc_s: number; without_aeb: { collided: boolean; impact_speed_kph: number } } | null
+  what_if: { simulation?: { outcome: Outcome; passed: boolean }; initial_gap_m: number; ego_kph: number; obstacle_kph: number; collided: boolean; impact_speed_kph: number; min_ttc_s: number; without_aeb: { collided: boolean; impact_speed_kph: number } } | null
 }
 export interface VideoResult {
   id: string; status: 'queued' | 'running' | 'done' | 'failed'; progress: number; error: string | null; filename: string

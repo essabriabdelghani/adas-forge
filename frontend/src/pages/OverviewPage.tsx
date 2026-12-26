@@ -7,7 +7,7 @@ import { Icon, type IconName } from '../components/ui/Icon'
 import { GLOSSARY, Term, type TermKey } from '../components/ui/Term'
 import { ROLE, type Role } from '../lib/agents'
 import type { Run, View } from '../lib/nav'
-import type { Health, SimResult } from '../types'
+import type { Health, SimulationPreview } from '../types'
 
 const FLOW: { n: number; title: string; text: string; who: Role; icon: IconName; view: View }[] = [
   { n: 1, title: 'Describe', text: 'Paste a block diagram of the function: sensors, controllers, actuators.', who: 'human', icon: 'diagram', view: 'diagram' },
@@ -33,8 +33,8 @@ const STACK: { title: string; icon: IconName; items: string[]; role: Role }[] = 
 const TERMS: TermKey[] = ['AEB', 'TTC', 'ASIL', 'HITL', 'SysML', 'NCAP']
 
 export function OverviewPage({ run, go, health, onDemo, busy }: { run: Run; go: (v: View) => void; health: Health | null; onDemo: () => void; busy: boolean }) {
-  const [demo, setDemo] = useState<SimResult | null>(null)
-  useEffect(() => { api.simulate(DEFAULT_SCENARIO).then(setDemo).catch(() => setDemo(null)) }, [])
+  const [demo, setDemo] = useState<SimulationPreview | null>(null)
+  useEffect(() => { api.preview(DEFAULT_SCENARIO).then(setDemo).catch(() => setDemo(null)) }, [])
 
   return (
     <div className="space-y-8">

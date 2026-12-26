@@ -1,18 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { SimResult } from '../types'
+import type { SimulationPreview } from '../types'
 import { Icon } from './ui/Icon'
+import { outcomeName, replaySample } from './SimExplainer'
 
 /**
  * Animated replay of one simulator run. Nothing here is invented: positions, speeds, TTC and braking
  * come from `SimResult.samples` (the deterministic 1D AEB model of the judge), interpolated in time.
  */
-type Phase = 'monitoring' | 'triggered' | 'braking' | 'impact' | 'safe'
-const PHASE: Record<Phase, { label: string; color: string; help: string }> = {
-  monitoring: { label: 'Monitoring', color: '#3BE0F0', help: 'Radar and camera track the vehicle ahead.' },
-  triggered: { label: 'TTC below threshold', color: '#F2A516', help: 'Decision taken: latency and actuation delay before the brakes bite.' },
-  braking: { label: 'AEB braking', color: '#FF5A47', help: 'Full emergency braking at the required deceleration.' },
-  impact: { label: 'Collision', color: '#FF5A47', help: 'The braking started too late for the physics.' },
-  safe: { label: 'Collision avoided', color: '#3DD6A0', help: 'The car stopped (or matched speed) before the target.' },
+const PHASE = {
+  monitoring: { label: 'Monitoring', color: '#3BE0F0', help: 'Checking range and relative speed.' },
+  warning: { label: 'Warning', color: '#F2A516', help: 'Predicted time to contact is below the warning threshold.' },
+  partial: { label: 'Partial request', color: '#F2A516', help: 'The controller has requested partial pressure.' },
+  emergency: { label: 'Emergency request', color: '#FF8174', help: 'Force follows the delayed pressure ramp.' },
+  impact: { label: 'Collision', color: '#FF8174', help: 'Relative impact speed at first contact.' },
+  resolved: { label: 'No contact', color: '#3DD6A0', help: 'The simulated conflict has ended.' },
+  limit: { label: 'Inconclusive', color: '#F2A516', help: 'Check the time limit and calculation results.' },
 }
 
 const H = 230, X0 = 170, LANE = 152, CAR_L = 66, CAR_W = 30
@@ -35,24 +37,17 @@ function Car({ x, y, body, brake, ego }: { x: number; y: number; body: string; b
 }
 
 export function RoadScene({ result, autoPlay = true, loop = false, onTime, compact = false, seek }:
-  { result: SimResult; autoPlay?: boolean; loop?: boolean; onTime?: (t: number) => void; compact?: boolean; seek?: { t: number; n: number } }) {
+  { result: SimulationPreview; autoPlay?: boolean; loop?: boolean; onTime?: (t: number) => void; compact?: boolean; seek?: { t: number; n: number } }) {
   const s = result.samples
   const tEnd = s.length ? s[s.length - 1].t : 0
   const thr = result.scenario.ttc_threshold_s
   const reduced = useMemo(() => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches, [])
   const [t, setT] = useState(0)
-  const [playing, setPlaying] = useState(autoPlay && !reduced)
+  const [playing, setPlaying] = useState(tEnd > 0 && autoPlay && !reduced)
   const [speed, setSpeed] = useState(1)
   const tRef = useRef(0)
 
-  // Distance travelled by the ego car, integrated from the samples (moves the road markings).
-  const travelled = useMemo(() => {
-    const out = [0]
-    for (let i = 1; i < s.length; i++) out.push(out[i - 1] + ((s[i - 1].ego_kph + s[i].ego_kph) / 2 / 3.6) * (s[i].t - s[i - 1].t))
-    return out
-  }, [s])
-
-  useEffect(() => { tRef.current = 0; setT(0); setPlaying(autoPlay && !reduced) }, [result, autoPlay, reduced])
+  useEffect(() => { tRef.current = 0; setT(0); setPlaying(tEnd > 0 && autoPlay && !reduced) }, [result, tEnd, autoPlay, reduced])
   // External jump (e.g. a click on a moment of the story timeline): go there and pause.
   useEffect(() => { if (seek) { tRef.current = seek.t; setT(seek.t); setPlaying(false) } }, [seek])
   useEffect(() => { onTime?.(Math.min(t, tEnd)) }, [t, tEnd, onTime])
@@ -76,29 +71,26 @@ export function RoadScene({ result, autoPlay = true, loop = false, onTime, compa
   if (!s.length) return null
   const W = compact ? 640 : 900 // compact = narrower world, so the cars stay readable in a half-width column
   const tc = Math.min(t, tEnd)
-  let i = 0
-  { let lo = 0, hi = s.length - 1; while (lo <= hi) { const m = (lo + hi) >> 1; if (s[m].t <= tc) { i = m; lo = m + 1 } else hi = m - 1 } }
-  const a = s[i], b = s[Math.min(i + 1, s.length - 1)]
-  const f = b.t > a.t ? (tc - a.t) / (b.t - a.t) : 0
-  const lerp = (p: number, q: number) => p + (q - p) * f
-  const gap = lerp(a.gap_m, b.gap_m), ego = lerp(a.ego_kph, b.ego_kph), obsV = lerp(a.obstacle_kph, b.obstacle_kph)
-  const ttc = a.ttc_s, dist = lerp(travelled[i], travelled[Math.min(i + 1, s.length - 1)])
+  const a = replaySample(result, tc)
+  const { gap_m: gap, ego_kph: ego, obstacle_kph: obsV, ttc_s: ttc, ego_x_m: dist } = a
+  const crossing = result.scenario.target === 'pedestrian'
+  const lateral = a.lateral_m ?? 0
   const atEnd = t >= tEnd - 1e-6
-  const phase: Phase = atEnd ? (result.collided ? 'impact' : 'safe') : a.braking ? 'braking' : ttc < thr ? 'triggered' : 'monitoring'
+  const phase = atEnd ? (result.collided ? 'impact' : result.passed ? 'resolved' : 'limit') : a.phase
   const P = PHASE[phase]
 
-  const g0 = Math.max(s[0].gap_m, 12)
+  const g0 = Math.max(12, ...s.map(sample => sample.gap_m))
   const ppm = (W - 110 - X0) / g0
   const ox = X0 + gap * ppm + CAR_L
   const close = gap * ppm < 92
   const period = 9 * ppm, off = (dist * ppm) % period
   const dashes = Array.from({ length: Math.ceil(W / period) + 2 }, (_, k) => k * period - off)
   const posts = Array.from({ length: Math.ceil(W / (10 * ppm)) + 2 }, (_, k) => k * 10 * ppm - ((dist * ppm) % (10 * ppm)))
-  const ttcShown = ttc >= 99 ? '∞' : ttc.toFixed(2)
+  const ttcShown = !a.target_in_path || ego <= obsV ? '—' : ttc >= 99 ? '≥99' : ttc.toFixed(2)
   const ttcPct = Math.min(1, (ttc >= 99 ? 6 : ttc) / 6)
 
   return (
-    <div className="cockpit">
+    <div className="cockpit" translate="no">
       <div className="relative">
         <svg viewBox={`0 0 ${W} ${H}`} className="block w-full" role="img" aria-label={`Simulation replay: ${P.label}`}>
           <defs>
@@ -115,12 +107,18 @@ export function RoadScene({ result, autoPlay = true, loop = false, onTime, compa
           <text x={14} y={22} fontSize="11" fill="#7F8FAD">posts every 10 m</text>
 
           {/* Radar / camera field towards the target */}
-          {phase !== 'impact' && <polygon points={`${X0 + 2},${LANE} ${ox - CAR_L},${LANE - 24} ${ox - CAR_L},${LANE + 24}`} fill="url(#cone)" />}
+          {phase !== 'impact' && a.target_in_path && gap <= result.scenario.sensor_range_m &&
+            <polygon points={`${X0 + 2},${LANE} ${ox - CAR_L},${LANE - 24} ${ox - CAR_L},${LANE + 24}`} fill="url(#cone)" />}
 
           {/* Speed streaks behind the ego car */}
           {ego > 1 && [-9, 0, 9].map((dy) => <line key={dy} x1={X0 - CAR_L - 8 - ego * 0.9} x2={X0 - CAR_L - 6} y1={LANE + dy} y2={LANE + dy} stroke="#8DB4FA" strokeOpacity=".35" strokeWidth="2" strokeLinecap="round" />)}
 
-          <Car x={ox} y={LANE} body="#8D9AB2" />
+          {crossing ? <g>
+            <line x1={ox-CAR_L} x2={ox-CAR_L} y1={50} y2={194} stroke="white" strokeWidth={18} strokeDasharray="5 6" opacity=".3"/>
+            <g transform={`translate(${ox-CAR_L},${LANE + Math.max(-90, Math.min(61, lateral * 70 / result.scenario.crossing_width_m))})`}>
+              <ellipse rx={11} ry={6} fill="#F2A516"/><circle r={5} fill="#FFDFC3" stroke="#0F1B2E" />
+            </g>
+          </g> : <Car x={ox} y={LANE} body="#8D9AB2" brake={obsV > 0 && result.scenario.target === 'braking_vehicle' && tc >= result.scenario.lead_brake_s} />}
           <Car x={X0} y={LANE} body="#EAF1FF" brake={a.braking} ego />
 
           {/* Gap dimension line */}
@@ -135,7 +133,9 @@ export function RoadScene({ result, autoPlay = true, loop = false, onTime, compa
           )}
           {phase !== 'impact' && <text x={X0 - CAR_L / 2} y={LANE - 22} textAnchor="middle" fontSize="11" fontWeight="600" fill="#C9D5EA">Your car</text>}
           {/* When the cars are close, the target's label moves below the road so the two labels never overlap. */}
-          <text x={ox - CAR_L / 2} y={close ? LANE + 58 : LANE - 22} textAnchor="middle" fontSize="11" fontWeight="600" fill="#C9D5EA">Target · {obsV.toFixed(0)} km/h</text>
+          <text x={ox - CAR_L / 2} y={crossing ? 88 : close ? LANE + 58 : LANE - 22} textAnchor="middle" fontSize="11" fontWeight="600" fill="#C9D5EA">
+            {crossing ? 'Pedestrian · ' + result.scenario.pedestrian_speed_mps + ' m/s' : 'Lead · ' + obsV.toFixed(0) + ' km/h'}
+          </text>
 
           {phase === 'impact' && (
             <g>
@@ -147,7 +147,7 @@ export function RoadScene({ result, autoPlay = true, loop = false, onTime, compa
         </svg>
 
         <div className="absolute left-3 top-3 flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold backdrop-blur" style={{ borderColor: P.color, color: P.color, background: 'rgba(10,17,33,.75)' }}>
-          <span className="h-2 w-2 rounded-full" style={{ background: P.color }} />{P.label}
+          <span className="h-2 w-2 rounded-full" style={{ background: P.color }} />{atEnd ? outcomeName[result.outcome] : P.label}
         </div>
         {!compact && <p className="absolute right-3 top-3.5 hidden max-w-[300px] text-right text-xs text-cockpit-dim md:block">{P.help}</p>}
         {compact && <p className="absolute bottom-2 right-3 text-[11px] text-cockpit-dim">{P.help}</p>}
@@ -174,7 +174,11 @@ export function RoadScene({ result, autoPlay = true, loop = false, onTime, compa
         </div>
       </div>
 
-      <div className="flex items-center gap-3 border-t border-cockpit-line px-4 py-2.5">
+      {!compact && <div className="readout flex flex-wrap gap-x-4 gap-y-1 border-t border-cockpit-line px-4 py-2 text-xs text-cockpit-text">
+        <span>Ego x {dist.toFixed(1)} m</span><span>Target x {a.obstacle_x_m.toFixed(1)} m</span>
+        <span>Pressure {(100*a.pressure).toFixed(0)}%</span><span>{a.brake_force_n.toFixed(0)} N</span>
+      </div>}
+      {tEnd > 0 && <div className="flex items-center gap-3 border-t border-cockpit-line px-4 py-2.5">
         <button className="btn-ghost-dark !px-2.5 !py-1.5" aria-label={playing ? 'Pause' : 'Play'} onClick={() => { if (!playing && t >= tEnd) { tRef.current = 0; setT(0) } setPlaying((p) => !p) }}>
           <Icon name={playing ? 'pause' : 'play'} />
         </button>
@@ -186,7 +190,7 @@ export function RoadScene({ result, autoPlay = true, loop = false, onTime, compa
             <button key={v} role="radio" aria-checked={speed === v} onClick={() => setSpeed(v)} className={`rounded px-2 py-0.5 font-semibold ${speed === v ? 'bg-white/15 text-white' : 'text-cockpit-dim'}`}>{v === 0.5 ? 'slow-mo' : '1×'}</button>
           ))}
         </div>
-      </div>
+      </div>}
     </div>
   )
 }

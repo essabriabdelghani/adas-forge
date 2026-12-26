@@ -28,7 +28,8 @@ def run_suite_with(params: dict[str, float]) -> list[ScenarioOutcome]:
     for base in SUITE:
         sc = Scenario.model_validate({**base.model_dump(), **params})
         r = simulate(sc, dt=STEP_S, max_t=HORIZON_S, record=False)
-        out.append(ScenarioOutcome(scenario=sc, scenario_id=sc.id, name=sc.name, passed=r.passed,
+        out.append(ScenarioOutcome(scenario=r.scenario, scenario_id=sc.id, name=sc.name, passed=r.passed,
+                                   outcome=r.outcome, metrics=r.metrics, checks=r.checks,
                                    brake_request_s=r.brake_start_s, impact_speed_kph=r.impact_speed_kph,
                                    min_ttc_s=r.min_ttc_s))
     return out
@@ -61,10 +62,10 @@ def _check_trigger(req: Requirement, threshold: float, outcome: ScenarioOutcome)
     # threshold crossing analytically, independently of the simulator's buffer.
     sc = outcome.scenario
     closing = (sc.ego_speed_kph - sc.obstacle_speed_kph) / 3.6
-    if closing <= 0:
+    if closing <= 0 or sc.target != "vehicle" or sc.partial_lead_s:
         return None
     crossing = sc.obstacle_distance_m / closing - threshold
-    expected = crossing + sc.sensor_latency_s
+    expected = crossing + sc.sensor_latency_s + sc.reaction_time_s
     if crossing < 0 or expected > HORIZON_S:
         return None  # initial sensor history or time horizon prevents observation
     observed = outcome.brake_request_s
@@ -93,7 +94,8 @@ def verify(reqs: list[Requirement], model: SystemModel) -> VerificationReport:
     for r in reqs:
         threshold = _trigger_threshold(r, model)
         tests = []
-        if threshold is not None and not ex.assumed and r.id in ex.sources["ttc_threshold_s"]:
+        if (threshold is not None and not ex.assumed and r.id in ex.sources["ttc_threshold_s"]
+                and all(o.checks and all(c.passed for c in o.checks) for o in outcomes)):
             tests = [test for o in outcomes if (test := _check_trigger(r, threshold, o)) is not None]
         links.extend(tests)
         if any(not t["passed"] for t in tests):

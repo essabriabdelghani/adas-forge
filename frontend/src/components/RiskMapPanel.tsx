@@ -17,9 +17,11 @@ export function RiskMapPanel({ params, onPick }: { params?: Record<string, numbe
   const p = params && Object.keys(params).length ? params : DEFAULT_PARAMS
 
   useEffect(() => {
-    setErr(null)
-    const t = setTimeout(() => api.adversary(p, obs).then(setMap).catch((e) => setErr(e.message)), 200)
-    return () => clearTimeout(t)
+    let live = true
+    setErr(null); setHover(null); setMap(null)
+    const t = setTimeout(() => api.adversary(p, obs).then(data => { if (live) setMap(data) })
+      .catch((e) => { if (live) setErr(e.message) }), 200)
+    return () => { live = false; clearTimeout(t) }
   }, [JSON.stringify(p), obs])
 
   if (!map) return <div className="p-5">{err ? <p className="text-sm text-fail">{err}</p> : <div className="skeleton h-80" />}</div>
@@ -47,9 +49,9 @@ export function RiskMapPanel({ params, onPick }: { params?: Record<string, numbe
               const on = hover?.ego_kph === c.ego_kph && hover?.gap_m === c.gap_m
               return (
                 <rect key={`${c.ego_kph}-${c.gap_m}`} x={x(c.gap_m - 5)} y={y(c.ego_kph)} width={x(c.gap_m + 5) - x(c.gap_m - 5)} height={rowH}
-                  fill={c.collided ? '#C83A2B' : '#16855F'} opacity={c.collided ? 0.28 + 0.72 * Math.min(c.impact_kph / 100, 1) : 0.14 + 0.12 * Math.min(c.min_ttc_s / 3, 1)}
-                  stroke={on ? '#0F1B2E' : '#FFFFFF'} strokeWidth={on ? 2 : 1} className="cursor-pointer" onMouseEnter={() => setHover(c)} onClick={() => pick(c.ego_kph, c.gap_m)}>
-                  <title>{`${c.ego_kph} km/h, gap ${c.gap_m} m: ${c.collided ? `collision at ${c.impact_kph.toFixed(0)} km/h` : `safe (min TTC ${c.min_ttc_s.toFixed(2)} s)`}`}</title>
+                  fill={c.outcome === 'horizon' ? '#D98714' : c.collided ? '#C83A2B' : '#16855F'} opacity={c.collided ? 0.28 + 0.72 * Math.min(c.impact_kph / 100, 1) : 0.14 + 0.12 * Math.min(c.min_ttc_s / 3, 1)}
+                  stroke={on ? '#0F1B2E' : '#FFFFFF'} strokeWidth={on ? 2 : 1} className="cursor-pointer" onMouseEnter={() => setHover(c)} onClick={() => pick(c.ego_kph, c.gap_m, c.scenario)}>
+                  <title>{`${c.ego_kph} km/h, gap ${c.gap_m} m: ${c.outcome === "horizon" ? "Time limit" : c.collided ? `collision at ${c.impact_kph.toFixed(0)} km/h` : c.outcome === "non_closing" ? "No closing" : `No contact (min TTC ${c.min_ttc_s.toFixed(2)} s)`}`}</title>
                 </rect>
               )
             })}
@@ -66,19 +68,19 @@ export function RiskMapPanel({ params, onPick }: { params?: Record<string, numbe
             {hover ? (
               <>
                 <p className="readout font-semibold">{hover.ego_kph} km/h · gap {hover.gap_m} m</p>
-                <p className={hover.collided ? 'text-[#FFB4AA]' : 'text-[#8FE5C6]'}>{hover.collided ? `Collision at ${hover.impact_kph.toFixed(0)} km/h` : `Safe · min TTC ${hover.min_ttc_s.toFixed(2)} s`}</p>
+                <p className={hover.collided ? 'text-[#FFB4AA]' : 'text-[#8FE5C6]'}>{hover.outcome === 'horizon' ? 'Inconclusive' : hover.outcome === 'non_closing' ? 'No closing motion' : hover.collided ? `Collision at ${hover.impact_kph.toFixed(0)} km/h` : `No contact · min TTC ${hover.min_ttc_s.toFixed(2)} s`}</p>
                 <p className="mt-0.5 text-white/60">click to open in the simulator</p>
               </>
             ) : <p className="text-white/70">Hover a cell · click to simulate it</p>}
           </div>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-graphite">
-          <span className="flex items-center gap-2">Safe <span className="h-2.5 w-20 rounded-full" style={{ background: 'linear-gradient(90deg, rgba(22,133,95,.18), rgba(22,133,95,.32))' }} /></span>
+          <span className="flex items-center gap-2">No contact <span className="h-2.5 w-20 rounded-full" style={{ background: 'linear-gradient(90deg, rgba(22,133,95,.18), rgba(22,133,95,.32))' }} /></span>
           <span className="flex items-center gap-2">Collision, harder impact → <span className="h-2.5 w-20 rounded-full" style={{ background: 'linear-gradient(90deg, rgba(200,58,43,.3), rgba(200,58,43,1))' }} /></span>
-          <span className="flex items-center gap-1.5"><span className="h-0.5 w-6 bg-ink" />Smallest safe gap for this system</span>
+          <span className="flex items-center gap-1.5"><span className="h-0.5 w-6 bg-ink" />Estimated gap for immediate intervention</span>
           <span className="flex items-center gap-1.5"><span className="w-6 border-t-2 border-dashed border-ink" />Physical limit with instant braking</span>
         </div>
-        {unsafe.length > 0 && <p className="mt-3 flex gap-2.5 rounded-xl border border-signal/60 bg-signalsoft p-3 text-sm"><Icon name="alert" className="mt-0.5 h-4 w-4 shrink-0 text-[#9A6500]" /><span><strong>Insight:</strong> from {Math.min(...unsafe)} km/h up, no initial gap is enough. A fixed time-to-collision threshold triggers the braking too late for the physics — a requirement review should catch this.</span></p>}
+        {unsafe.length > 0 && <p className="mt-3 flex gap-2.5 rounded-xl border border-signal/60 bg-signalsoft p-3 text-sm"><Icon name="alert" className="mt-0.5 h-4 w-4 shrink-0 text-[#9A6500]" /><span>At {unsafe.join(', ')} km/h the model could not avoid contact within the TTC intervention window.</span></p>}
       </div>
 
       <div>
@@ -93,7 +95,7 @@ export function RiskMapPanel({ params, onPick }: { params?: Record<string, numbe
                 <p className="font-semibold">Impact at <span className="readout text-fail">{w.impact_speed_kph.toFixed(0)} km/h</span></p>
               </div>
               <p className="mt-1 text-graphite">You {w.scenario.ego_speed_kph} km/h · target {w.scenario.obstacle_speed_kph} km/h · gap {w.scenario.obstacle_distance_m} m</p>
-              <button className="btn-quiet mt-2 !px-2.5 !py-1 text-xs" onClick={() => pick(w.scenario.ego_speed_kph, w.scenario.obstacle_distance_m, { obstacle_speed_kph: w.scenario.obstacle_speed_kph })}><Icon name="play" className="h-3 w-3" /> Watch it in the simulator</button>
+              <button className="btn-quiet mt-2 !px-2.5 !py-1 text-xs" onClick={() => pick(w.scenario.ego_speed_kph, w.scenario.obstacle_distance_m, w.scenario)}><Icon name="play" className="h-3 w-3" /> Watch it in the simulator</button>
             </li>
           ))}
         </ol>

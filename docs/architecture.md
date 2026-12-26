@@ -114,14 +114,14 @@ classDiagram
   class Requirement { id; text; asil; verification; rationale; status }
   class TraceLink { source_id; target_id; relation }
   class Issue { code; severity; message }
-  class Scenario { ego_speed_kph; obstacle_distance_m; ttc_threshold_s; brake_decel_mps2 }
-  class SimResult { collided; impact_speed_kph; min_ttc_s; passed }
+  class Scenario { target; ego_speed_kph; obstacle_distance_m; mass_kg; friction_mu; grade_pct; ttc_threshold_s; brake_decel_mps2; step_s }
+  class SimResult { simulator; outcome; impact_speed_kph; min_ttc_s; metrics; checks; samples; passed }
   class ReviewDecision { decision; feedback; save_as_rule }
   SystemModel "1" *-- "many" Block
   SystemModel "1" *-- "many" Link
   Requirement "many" --> "1..*" Block : satisfied by
   Requirement "1" --> "many" TraceLink
-  Scenario "1" --> "1" SimResult : simulated as
+  Scenario "1" --> "*" SimResult : simulated as
   ReviewDecision "1" --> "many" Requirement : approves or edits
 ```
 
@@ -156,6 +156,10 @@ requirementDiagram
   AEB_Controller - satisfies -> REQ_003
   Scenario_CCRs_50 - verifies -> REQ_003
 ```
+
+## Longitudinal simulation
+
+The [AEB model](aeb-physics.md) shares a single solver between the requirements judge, the adversary, interactive simulation and video estimates. Sensor observations and TTC stages are handled by `judge/aeb_control.py`. Force limits, target trajectories and contact roots are in `judge/dynamics.py`. The integrator in `judge/aeb_sim.py` returns deterministic samples, metrics and physics checks. Execution timestamps and IDs are assigned outside the solver. The SQLite history store records interactive runs separately from revision evidence.
 
 ## Example input: AEB block diagram
 

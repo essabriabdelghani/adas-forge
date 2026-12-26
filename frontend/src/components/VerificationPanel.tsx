@@ -37,7 +37,7 @@ export function VerificationPanel({ v }: { v: Verification }) {
       <div className="flex flex-wrap items-center gap-5 rounded-xl border border-rule/80 bg-white p-4">
         <Donut ok={passed} total={v.outcomes.length} />
         <div className="min-w-[220px] flex-1">
-          <p className={`font-display text-xl font-bold ${v.all_passed ? 'text-pass' : 'text-fail'}`}>{v.all_passed ? 'No collision in the scenario suite' : 'Collision detected in the scenario suite'}</p>
+          <p className={`font-display text-xl font-bold ${v.all_passed ? 'text-pass' : 'text-fail'}`}>{v.all_passed ? 'No collision in the scenario suite' : 'Scenario suite did not pass'}</p>
           <p className="mt-1 text-sm text-graphite">These results describe the 1D model with the parameters below. Individual requirement tests are reported separately.</p>
         </div>
         <div className="flex gap-2">
@@ -75,7 +75,7 @@ export function VerificationPanel({ v }: { v: Verification }) {
                 <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-white ${o.passed ? 'bg-pass' : 'bg-fail'}`}><Icon name={o.passed ? 'check' : 'x'} className="h-3.5 w-3.5" /></span>
                 <span className="min-w-0 flex-1">
                   <span className="block font-medium">{o.name}</span>
-                  {o.passed
+                  {o.outcome === 'horizon' ? <span className="text-xs text-graphite">Time limit · inconclusive</span> : o.passed
                     ? <span className="text-xs text-graphite">No collision · min TTC {o.min_ttc_s.toFixed(2)} s</span>
                     : <span className="mt-1 flex items-center gap-2"><span className="h-1.5 flex-1 rounded-full bg-failsoft"><span className="block h-full rounded-full bg-fail" style={{ width: `${(o.impact_speed_kph / maxImpact) * 100}%` }} /></span><span className="readout text-xs text-fail">{o.impact_speed_kph.toFixed(0)} km/h</span></span>}
                 </span>

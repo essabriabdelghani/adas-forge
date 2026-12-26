@@ -51,6 +51,11 @@ def test_edit_must_be_rechecked_and_separately_approved(container):
     for rev in revisions:
         assert any(e["stage"] == "validation" for e in rev["evidence"])
         report = next(e["payload"] for e in rev["evidence"] if e["stage"] == "verification")
+        assert report["simulator"] == "aeb-longitudinal/v2"
+        for outcome in report["outcomes"]:
+            assert outcome["scenario"]["step_s"] == report["step_s"]
+            assert outcome["checks"] and outcome["metrics"]["duration_s"] > 0
+            assert outcome["outcome"] in {"stopped", "speed_matched", "collision"}
         assert report["outcomes"][0]["scenario"]["ego_speed_kph"] == 30
         link = report["links"][0]
         assert any(q["uid"] == link["requirement_uid"] and q["version"] == link["version"]

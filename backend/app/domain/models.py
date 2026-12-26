@@ -6,6 +6,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.domain.simulation import MODEL_VERSION, Metrics, Outcome, PhysicsCheck, Scenario, SimResult, SimSample
+
 
 class BlockKind(str, Enum):
     sensor = "sensor"
@@ -76,39 +78,6 @@ class TraceLink(BaseModel):
     relation: Literal["satisfies", "verifies", "derives"]
 
 
-class Scenario(BaseModel):
-    """Scénario AEB paramétrique (inspiré des cas car-to-car de type Euro NCAP)."""
-
-    id: str = "custom"
-    name: str = "Custom"
-    ego_speed_kph: float = Field(50, ge=5, le=160)
-    obstacle_distance_m: float = Field(40, ge=2, le=300)
-    obstacle_speed_kph: float = Field(0, ge=0, le=160)
-    sensor_latency_s: float = Field(0.1, ge=0, le=1)
-    actuation_delay_s: float = Field(0.15, ge=0, le=1)
-    brake_decel_mps2: float = Field(8.0, ge=1, le=12)
-    ttc_threshold_s: float = Field(1.6, ge=0.3, le=4)
-
-
-class SimSample(BaseModel):
-    t: float
-    gap_m: float
-    ego_kph: float
-    obstacle_kph: float
-    ttc_s: float
-    braking: bool
-
-
-class SimResult(BaseModel):
-    scenario: Scenario
-    collided: bool
-    impact_speed_kph: float
-    min_ttc_s: float
-    brake_start_s: float | None
-    passed: bool
-    samples: list[SimSample]
-
-
 class ReviewDecision(BaseModel):
     """Réponse de l'humain au point d'approbation (human-in-the-loop)."""
 
@@ -162,6 +131,10 @@ class ReqVerdict(BaseModel):
 
 
 class ScenarioOutcome(BaseModel):
+    # Older published verification reports have no v2 metrics.
+    metrics: Metrics | None = None
+    outcome: Outcome | None = None
+    checks: list[PhysicsCheck] = Field(default_factory=list)
     scenario: Scenario
     brake_request_s: float | None
     scenario_id: str
@@ -172,7 +145,7 @@ class ScenarioOutcome(BaseModel):
 
 
 class VerificationReport(BaseModel):
-    simulator: str = "aeb-1d/v1"
+    simulator: str = MODEL_VERSION
     step_s: float
     horizon_s: float
     params: dict[str, float]  # système « pire cas » autorisé par les exigences
@@ -188,6 +161,10 @@ class VerificationReport(BaseModel):
 
 # ---------- Étape 6 : agent adversaire ----------
 class RiskCell(BaseModel):
+    scenario: Scenario
+    checks: list[PhysicsCheck]
+    outcome: Outcome
+    horizon_s: float
     ego_kph: float
     gap_m: float
     collided: bool
@@ -196,11 +173,15 @@ class RiskCell(BaseModel):
 
 
 class WorstCase(BaseModel):
+    checks: list[PhysicsCheck]
+    metrics: Metrics
     scenario: Scenario
     impact_speed_kph: float
 
 
 class RiskMap(BaseModel):
+    simulator: str = MODEL_VERSION
+    step_s: float
     obstacle_speed_kph: float
     params: dict[str, float]
     cells: list[RiskCell]

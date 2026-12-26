@@ -11,6 +11,7 @@ from app.config import Settings
 from app.domain.models import Issue, ReviewDecision, Requirement, SystemModel, TraceLink
 from app.graph.bus import EventBus
 from app.domain.revisions import assign_identities
+from app.domain.simulation import MODEL_VERSION
 from app.engineering import EngineeringStore
 from app.graph.gate import approval_blockers, gate_reasons
 from app.graph.state import RunState
@@ -138,7 +139,7 @@ def build_graph(llm: LLMClient, memory: MemoryStore, bus: EventBus, checkpointer
         bus.emit(r, "agent_started", "adversary", "Exploring failure scenarios")
         worst = worst_cases(state["verification"]["params"], limit=3, samples=200, seed=42)
         data = [w.model_dump(mode="json") for w in worst]
-        ids = record(state, "adversary", {"seed": 42, "samples": 200, "limit": 3, "worst": data})
+        ids = record(state, "adversary", {"simulator": MODEL_VERSION, "seed": 42, "samples": 200, "limit": 3, "worst": data})
         bus.emit(r, "adversary", "adversary", f"{len(worst)} counterexamples retained", worst=data)
         return {"adversary": data, "evidence_ids": ids}
 

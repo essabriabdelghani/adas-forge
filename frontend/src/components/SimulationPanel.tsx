@@ -1,195 +1,225 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import type { Scenario, SimResult } from '../types'
 import { RoadScene } from './RoadScene'
-import { DistanceBudget, StoryTimeline } from './SimExplainer'
-import { Icon, type IconName } from './ui/Icon'
-import { Term } from './ui/Term'
+import { DistanceBudget, fmt, MotionPlots, outcomeName, StoryTimeline } from './SimExplainer'
+import { Icon } from './ui/Icon'
 
-/** The original default scenario. Latency and actuation stay on the backend defaults (shown via FALLBACK). */
-export const DEFAULT_SCENARIO: Partial<Scenario> = { ego_speed_kph: 50, obstacle_distance_m: 60, obstacle_speed_kph: 0, ttc_threshold_s: 1.6, brake_decel_mps2: 8 }
-const FALLBACK: Partial<Record<keyof Scenario, number>> = { sensor_latency_s: 0.1, actuation_delay_s: 0.15 }
+export const DEFAULT_SCENARIO: Partial<Scenario> = { id:'ccrs-50', name:'Stationary target, 50 km/h', ego_speed_kph: 50, obstacle_distance_m: 60, obstacle_speed_kph: 0, ttc_threshold_s: 1.6, brake_decel_mps2: 8 }
+type Key = Exclude<keyof Scenario, 'id' | 'name' | 'target'>
+type Field = [Key, string, string, number, number, number]
+const systemKeys = ['ttc_threshold_s', 'brake_decel_mps2', 'sensor_latency_s', 'actuation_delay_s'] as const
 
-type Field = { key: keyof Scenario; label: React.ReactNode; min: number; max: number; step: number; unit: string; hint: string }
-/** Two groups, because they answer two different questions: what is the situation, and what is the car able to do. */
-const GROUPS: { title: string; hint: string; icon: IconName; fields: Field[] }[] = [
-  { title: 'The situation', hint: 'Who drives where', icon: 'car', fields: [
-    { key: 'ego_speed_kph', label: 'Your speed', min: 10, max: 130, step: 5, unit: 'km/h', hint: 'Faster = more energy to cancel.' },
-    { key: 'obstacle_distance_m', label: 'Initial gap', min: 10, max: 150, step: 5, unit: 'm', hint: 'Distance to the car ahead at start.' },
-    { key: 'obstacle_speed_kph', label: 'Target speed', min: 0, max: 80, step: 5, unit: 'km/h', hint: '0 = stopped car (the hardest case).' },
-  ] },
-  { title: 'The AEB system', hint: 'What your requirements promise', icon: 'zap', fields: [
-    { key: 'ttc_threshold_s', label: <>Braking threshold (<Term k="TTC" />)</>, min: 0.5, max: 3, step: 0.1, unit: 's', hint: 'Brake when impact is closer than this. Higher = earlier.' },
-    { key: 'brake_decel_mps2', label: 'Deceleration', min: 2, max: 10, step: 0.5, unit: 'm/s²', hint: '≈ 8 on dry road, ≈ 4 on wet.' },
-    { key: 'sensor_latency_s', label: 'Sensing latency', min: 0, max: 0.6, step: 0.05, unit: 's', hint: 'Time to see and decide.' },
-    { key: 'actuation_delay_s', label: 'Actuation delay', min: 0, max: 0.6, step: 0.05, unit: 's', hint: 'Time for brake pressure to build.' },
-  ] },
-]
-const PRESETS: { label: string; sub: string; icon: IconName; patch: Partial<Scenario> }[] = [
-  { label: 'City', sub: '30 km/h · stopped car 40 m', icon: 'car', patch: { ego_speed_kph: 30, obstacle_distance_m: 40, obstacle_speed_kph: 0 } },
-  { label: 'Urban', sub: '50 km/h · stopped car 60 m', icon: 'car', patch: { ego_speed_kph: 50, obstacle_distance_m: 60, obstacle_speed_kph: 0 } },
-  { label: 'Slower car ahead', sub: '50 → 20 km/h · 45 m', icon: 'radar', patch: { ego_speed_kph: 50, obstacle_distance_m: 45, obstacle_speed_kph: 20 } },
-  { label: 'Highway', sub: '80 km/h · stopped car 70 m', icon: 'zap', patch: { ego_speed_kph: 80, obstacle_distance_m: 70, obstacle_speed_kph: 0 } },
-  { label: 'Wet road', sub: '50 km/h · 4 m/s² brakes', icon: 'alert', patch: { ego_speed_kph: 50, obstacle_distance_m: 60, obstacle_speed_kph: 0, brake_decel_mps2: 4 } },
-]
-const SYSTEM_KEYS = ['ttc_threshold_s', 'brake_decel_mps2', 'sensor_latency_s', 'actuation_delay_s'] as const
-
-function Chart({ r, now }: { r: SimResult; now: number }) {
-  const W = 560, H = 190, P = { l: 44, r: 52, t: 14, b: 28 }
-  const s = r.samples, tMax = Math.max(0.5, s[s.length - 1]?.t ?? 1)
-  const gMax = Math.max(10, ...s.map((x) => x.gap_m)), vMax = Math.max(10, ...s.map((x) => x.ego_kph))
-  const x = (t: number) => P.l + (t / tMax) * (W - P.l - P.r)
-  const yG = (g: number) => H - P.b - (g / gMax) * (H - P.t - P.b)
-  const yV = (v: number) => H - P.b - (v / vMax) * (H - P.t - P.b)
-  const line = (f: (p: (typeof s)[number]) => number) => s.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)},${f(p).toFixed(1)}`).join(' ')
-  const b0 = r.brake_start_s
-  return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Gap and ego speed over time">
-      {[0, 0.5, 1].map((k) => <line key={k} x1={P.l} x2={W - P.r} y1={yG(gMax * k)} y2={yG(gMax * k)} stroke="#E2E8F0" />)}
-      {b0 !== null && <rect x={x(b0)} y={P.t} width={Math.max(0, x(tMax) - x(b0))} height={H - P.t - P.b} fill="#FF5A47" opacity="0.08" />}
-      {b0 !== null && <line x1={x(b0)} x2={x(b0)} y1={P.t} y2={H - P.b} stroke="#C83A2B" strokeDasharray="3 3" />}
-      <path d={line((p) => yG(p.gap_m))} fill="none" stroke="#2456D6" strokeWidth="2.4" />
-      <path d={line((p) => yV(p.ego_kph))} fill="none" stroke="#D9731A" strokeWidth="2.2" strokeDasharray="6 4" />
-      <line x1={x(now)} x2={x(now)} y1={P.t} y2={H - P.b} stroke="#0F1B2E" strokeWidth="1.5" />
-      <circle cx={x(now)} cy={P.t} r={3} fill="#0F1B2E" />
-      <text x={P.l - 6} y={P.t + 8} textAnchor="end" fontSize="10" fill="#2456D6">{Math.round(gMax)} m</text>
-      <text x={P.l - 6} y={H - P.b} textAnchor="end" fontSize="10" fill="#55637A">0</text>
-      <text x={W - P.r + 6} y={P.t + 8} fontSize="10" fill="#D9731A">{Math.round(vMax)} km/h</text>
-      <text x={P.l} y={H - 9} fontSize="10" fill="#55637A">0 s</text>
-      <text x={W - P.r} y={H - 9} textAnchor="end" fontSize="10" fill="#55637A">{tMax.toFixed(1)} s</text>
-      {b0 !== null && <text x={x(b0) + 5} y={P.t + 11} fontSize="10.5" fontWeight="600" fill="#C83A2B">brake request at {b0.toFixed(2)} s</text>}
-    </svg>
-  )
+function fields(sc: Scenario): [string, Field[]][] {
+  const traffic: Field[] = [
+    ['ego_speed_kph','Ego speed','km/h',0,160,1], ['obstacle_distance_m','Initial gap','m',0,300,1],
+  ]
+  if (sc.target === 'pedestrian') {
+    traffic.push(['crossing_start_s','Lane entry','s',0,20,0.1], ['crossing_width_m','Conflict width','m',0.5,10,0.1],
+      ['pedestrian_speed_mps','Walking speed','m/s',0.1,6,0.1])
+  } else {
+    traffic.push(['obstacle_speed_kph','Lead speed','km/h',sc.target === 'braking_vehicle' ? 1 : 0,160,1])
+    if (sc.target === 'braking_vehicle') traffic.push(['lead_brake_s','Lead brakes at','s',0,20,0.1], ['lead_decel_mps2','Lead deceleration','m/s²',0.5,12,0.1])
+  }
+  return [
+    ['Traffic', traffic],
+    ['Vehicle and road', [
+      ['mass_kg','Vehicle mass','kg',300,12000,50], ['max_brake_force_n','Brake force limit','N',0,60000,250],
+      ['friction_mu','Friction μ','',0,1.5,0.01], ['grade_pct','Grade · uphill +','%',-20,20,0.5],
+      ['brake_decel_mps2','Requested deceleration','m/s²',1,12,0.1],
+    ]],
+    ['AEB stages', [
+      ['ttc_threshold_s','Emergency TTC','s',0.3,4,0.1], ['warning_lead_s','Warning lead','s',0,5,0.1],
+      ['partial_lead_s','Partial lead','s',0,sc.warning_lead_s || 5,0.1], ['partial_fraction','Partial pressure','',0.05,0.95,0.05],
+    ]],
+    ['Perception and response', [
+      ['sensor_range_m','Detection range','m',1,500,1], ['sensor_latency_s','Sensor latency','s',0,1,0.01],
+      ['reaction_time_s','Reaction time','s',0,3,0.01], ['actuation_delay_s','Brake delay','s',0,1,0.01],
+      ['pressure_rise_s','Pressure rise','s',0,2,0.01],
+    ]],
+    ['Integration', [['step_s','Time step','s',0.001,0.1,0.001], ['horizon_s','Time limit','s',0.1,120,0.1]]],
+  ]
 }
 
-export function SimulationPanel({ scenario: sc, setScenario: setSc, verified }:
+function Comparison({ rows, onSelect }: { rows: SimResult[]; onSelect: (r: SimResult) => void }) {
+  const impacts = rows.filter(r => r.collided).length
+  return <section className="overflow-hidden rounded-xl border border-rule bg-white">
+    <div className="flex flex-wrap items-baseline justify-between gap-2 p-4">
+      <h3 className="font-display font-bold">Scenario comparison</h3>
+      <span className="text-xs font-semibold text-graphite">{rows.length} cases · {impacts} collisions · {rows.filter(r => r.passed).length} resolved without contact</span>
+    </div>
+    <div className="overflow-x-auto">
+      <table className="w-full whitespace-nowrap text-right text-xs">
+        <thead className="bg-mist text-graphite"><tr>
+          {['Scenario / replay','Outcome','Ego km/h','Mass kg','μ','Request s','Peak m/s²','Braking m','Min gap m','Impact km/h','Reduction'].map((h,i) =>
+            <th key={h} className={'px-3 py-3 font-semibold ' + (i < 2 ? 'text-left' : '')}>{h}</th>)}
+        </tr></thead>
+        <tbody>{rows.map(r => {
+          const m = r.metrics
+          return <tr key={r.simulation_id} className="border-t border-rule/60 hover:bg-mist/50">
+            <td className="px-3 py-2.5 text-left"><button className="font-semibold text-trace hover:underline" onClick={() => onSelect(r)}>{r.scenario.name}</button></td>
+            <td className={'text-left font-semibold ' + (r.passed ? 'text-pass' : 'text-fail')}>{outcomeName[r.outcome]}</td>
+            {[m.initial_speed_kph, r.scenario.mass_kg, fmt(r.scenario.friction_mu), fmt(r.brake_start_s), fmt(m.peak_decel_mps2),
+              fmt(m.braking_distance_m),fmt(m.min_gap_m),fmt(r.collided ? r.impact_speed_kph : null),fmt(m.effectiveness_pct,'%',1)]
+              .map((v,i) => <td translate="no" className="readout px-3 py-2.5" key={i}>{v}</td>)}
+          </tr>
+        })}</tbody>
+      </table>
+    </div>
+    <p className="border-t border-rule p-3 text-xs text-graphite">These presets use their own inputs. The four acceptance scenarios in Verification use the current requirement revision.</p>
+  </section>
+}
+
+function Evidence({ r }: { r: SimResult }) {
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(r, null, 2)], {type:'application/json'}))
+    Object.assign(document.createElement('a'), {href:url, download:'simulation-'+r.simulation_id+'.json'}).click()
+    URL.revokeObjectURL(url)
+  }
+  return <section className="space-y-3 rounded-xl border border-rule bg-white p-4 text-xs text-graphite">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 className="font-display text-base font-bold text-ink">Execution record</h3>
+      <button className="btn-quiet" onClick={download}><Icon name="download" /> Evidence JSON</button>
+    </div>
+    <p>{r.simulator} · {fmt(r.step_s*1000,'ms',0)} steps · {new Date(r.executed_at*1000).toLocaleString()}</p>
+    <code translate="no" className="break-all">{r.simulation_id}</code>
+    <div className="flex flex-wrap gap-2">{r.checks.map(c =>
+      <span key={c.rule} className={'pill ' + (c.passed ? 'bg-passsoft text-pass' : 'bg-failsoft text-fail')}>
+        <Icon name={c.passed ? 'check' : 'x'} className="h-3 w-3"/>{c.rule.replace(/_/g,' ')}
+      </span>)}</div>
+    <p>These checks cover calculation consistency. Collision outcome is reported separately.</p>
+  </section>
+}
+
+export function SimulationPanel({ scenario, setScenario, verified }:
   { scenario: Partial<Scenario>; setScenario: (s: Partial<Scenario>) => void; verified?: Record<string, number> }) {
-  const [res, setRes] = useState<SimResult | null>(null)
-  const [suite, setSuite] = useState<SimResult[] | null>(null)
-  const [suiteBusy, setSuiteBusy] = useState(false)
-  const [loading, setLoading] = useState(false)
-  const [now, setNow] = useState(0)
-  const [seek, setSeek] = useState<{ t: number; n: number } | undefined>()
-  const onTime = useCallback((t: number) => setNow(t), [])
+  const [presets,setPresets] = useState<Scenario[]>([])
+  const [recent,setRecent] = useState<Awaited<ReturnType<typeof api.simulations>>>([])
+  const [catalogError,setCatalogError] = useState('')
+  const [result,setResult] = useState<SimResult>()
+  const [rows,setRows] = useState<SimResult[]>([])
+  const [busy,setBusy] = useState(false)
+  const [error,setError] = useState('')
+  const [suiteError,setSuiteError] = useState('')
+  const [historyError,setHistoryError] = useState('')
+  const [now,setNow] = useState(0)
+  const [seek,setSeek] = useState<{t: number; n: number}>()
+  const replay = useRef<SimResult>()
+  const ticket = useRef(0)
+
   useEffect(() => {
-    setLoading(true)
-    const t = setTimeout(() => api.simulate(sc).then(setRes).catch(() => {}).finally(() => setLoading(false)), 150)
-    return () => clearTimeout(t)
-  }, [sc])
+    api.scenarios().then(setPresets).catch(e => setCatalogError(e.message))
+  }, [])
+  useEffect(() => {
+    let live = true
+    api.simulations().then(items => { if (live) { setRecent(items); setHistoryError('') } })
+      .catch(e => { if (live) setHistoryError(e.message) })
+    return () => { live = false }
+  }, [result, rows])
+  useEffect(() => {
+    const id = ++ticket.current
+    setNow(0); setSeek(undefined); setError('')
+    if (replay.current?.scenario === scenario) { setResult(replay.current); return }
+    replay.current = undefined
+    setResult(undefined)
+    const timer = setTimeout(() => api.simulate(scenario).then(r => {
+      if (id === ticket.current) setResult(r)
+    }).catch(e => { if (id === ticket.current) setError(e.message) }), 240)
+    return () => { clearTimeout(timer); ticket.current++ }
+  }, [scenario])
+  const open = (r: SimResult) => {
+    replay.current = r
+    setScenario(r.scenario)
+  }
+  const restore = async (sid: string) => {
+    const id = ticket.current
+    try {
+      const saved = await api.savedSimulation(sid)
+      if (ticket.current === id) open(saved)
+    } catch (e) { setHistoryError((e as Error).message) }
+  }
+  const compare = async () => {
+    setBusy(true); setSuiteError('')
+    try { setRows((await api.suite()).results) }
+    catch (e) { setSuiteError((e as Error).message) }
+    finally { setBusy(false) }
+  }
+  const sc = { ...presets.find(p => p.id === 'ccrs-50'), id:'custom', name:'Custom', ...scenario } as Scenario
+  const patch = (changes: Partial<Scenario>) => setScenario({ ...sc, ...changes, id:'custom', name:'Custom' })
+  const onSeek = (t: number) => setSeek(s => ({t,n:(s?.n ?? 0)+1}))
+  const r = result
 
-  const val = (k: keyof Scenario) => Number(sc[k] ?? FALLBACK[k] ?? 0)
-  const usingVerified = !!verified && SYSTEM_KEYS.every((k) => verified[k] === undefined || val(k) === verified[k])
-  const applyVerified = () => verified && setSc({ ...sc, ...Object.fromEntries(SYSTEM_KEYS.filter((k) => verified[k] !== undefined).map((k) => [k, verified[k]])) })
-  // The most specific preset that matches wins (e.g. "Wet road" over "Urban").
-  const activePreset = PRESETS.reduce((best, p, i) => Object.entries(p.patch).every(([k, v]) => val(k as keyof Scenario) === v)
-    && (best < 0 || Object.keys(p.patch).length > Object.keys(PRESETS[best].patch).length) ? i : best, -1)
-
-  return (
-    <div className="space-y-5 p-4 sm:p-5">
-      {/* Presets: understandable starting points, no slider fiddling needed. */}
-      <div>
-        <p className="eyebrow mb-2 text-graphite">Start from a situation</p>
-        <div className="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-5" role="radiogroup" aria-label="Scenario presets">
-          {PRESETS.map((p, i) => {
-            const on = i === activePreset
-            return (
-              <button key={p.label} role="radio" aria-checked={on} onClick={() => setSc({ ...sc, ...p.patch })}
-                className={`flex items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition hover:-translate-y-0.5 ${on ? 'border-ink bg-ink text-white shadow-lift' : 'border-rule/80 bg-white hover:border-graphite hover:shadow-card'}`}>
-                <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ${on ? 'bg-white/15' : 'bg-mist text-graphite'}`}><Icon name={p.icon} className="h-4 w-4" /></span>
-                <span className="min-w-0"><span className="block text-sm font-semibold leading-tight">{p.label}</span><span className={`block truncate text-[11px] ${on ? 'text-white/70' : 'text-graphite'}`}>{p.sub}</span></span>
-              </button>
-            )
-          })}
-        </div>
-      </div>
-
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,290px)_minmax(0,1fr)]">
-        <div className="space-y-4">
-          {verified && (
-            <button onClick={applyVerified} disabled={usingVerified}
-              className={`flex w-full items-center gap-2.5 rounded-xl border-2 px-3 py-2.5 text-left text-sm transition ${usingVerified ? 'border-pass/40 bg-passsoft text-pass' : 'border-dashed border-trace/50 bg-code-soft/60 hover:border-trace'}`}>
-              <Icon name={usingVerified ? 'check' : 'link'} className="h-4 w-4 shrink-0" />
-              <span><span className="block font-semibold">{usingVerified ? 'Using revision parameters' : 'Load revision parameters'}</span><span className="text-xs text-graphite">AEB values from the current run</span></span>
-            </button>
-          )}
-          {GROUPS.map((g) => (
-            <fieldset key={g.title} className="rounded-xl border border-rule/80 bg-white p-4">
-              <legend className="flex items-center gap-1.5 px-1 font-display text-sm font-bold"><Icon name={g.icon} className="h-4 w-4 text-graphite" />{g.title}</legend>
-              <p className="-mt-1 mb-3 text-xs text-graphite">{g.hint}</p>
-              <div className="space-y-3.5">
-                {g.fields.map((f) => (
-                  <label key={f.key} className="block text-sm">
-                    <span className="mb-1.5 flex items-center justify-between gap-2"><span className="font-medium">{f.label}</span><span className="readout rounded-md bg-mist px-1.5 text-xs font-semibold leading-5">{val(f.key)} {f.unit}</span></span>
-                    <input type="range" className="w-full" min={f.min} max={f.max} step={f.step} value={val(f.key)}
-                      onChange={(e) => setSc({ ...sc, [f.key]: Number(e.target.value) })} />
-                    <span className="mt-1 block text-[11px] text-graphite">{f.hint}</span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-          ))}
-          <p className="text-xs leading-relaxed text-graphite">Every change re-runs the deterministic simulator of the judge — the same code that checks the agents.</p>
-        </div>
-
-        <div className={`min-w-0 space-y-4 transition-opacity duration-300 ${loading && res ? 'opacity-70' : ''}`}>
-          {res ? (
-            <>
-              <div className={`flex flex-wrap items-center gap-3 rounded-xl border-2 px-4 py-3 transition-colors duration-300 ${res.passed ? 'border-pass/40 bg-passsoft' : 'border-fail/40 bg-failsoft'}`}>
-                <span className={`grid h-10 w-10 place-items-center rounded-full text-white ${res.passed ? 'bg-pass' : 'bg-fail'}`}><Icon name={res.passed ? 'check' : 'alert'} /></span>
-                <div className="min-w-0 flex-1">
-                  <p className={`font-display text-xl font-bold leading-tight ${res.passed ? 'text-pass' : 'text-fail'}`}>{res.passed ? 'No collision — the AEB stops in time' : `Collision at ${res.impact_speed_kph.toFixed(0)} km/h`}</p>
-                  <p className="text-sm text-graphite">Minimum time-to-collision {(Math.abs(res.min_ttc_s) < 0.005 ? 0 : res.min_ttc_s).toFixed(2)} s{res.brake_start_s !== null && ` · brake request at ${res.brake_start_s.toFixed(2)} s`}</p>
-                </div>
-              </div>
-              <RoadScene result={res} onTime={onTime} seek={seek} />
-              <StoryTimeline r={res} now={now} onSeek={(t) => setSeek((s) => ({ t, n: (s?.n ?? 0) + 1 }))} />
-              <DistanceBudget r={res} onTry={(p) => setSc({ ...sc, ...p })} />
-              <details className="group rounded-xl border border-rule/80 bg-white">
-                <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm font-semibold [&::-webkit-details-marker]:hidden">
-                  <Icon name="eye" className="h-4 w-4 text-graphite" />Engineering view: gap and speed curves
-                  <Icon name="arrow" className="ml-auto h-4 w-4 text-graphite transition group-open:rotate-90" />
-                </summary>
-                <div className="border-t border-rule/70 p-3">
-                  <Chart r={res} now={now} />
-                  <p className="flex flex-wrap gap-x-4 px-1 text-xs text-graphite">
-                    <span className="flex items-center gap-1.5"><span className="h-0.5 w-5 bg-trace" />Gap to the target</span>
-                    <span className="flex items-center gap-1.5"><span className="h-0.5 w-5 border-t-2 border-dashed border-[#D9731A]" />Your speed</span>
-                    <span className="flex items-center gap-1.5"><span className="h-3 w-3 bg-fail/20" />Braking</span>
-                    <span className="flex items-center gap-1.5"><span className="h-3 w-0.5 bg-ink" />Replay position</span>
-                  </p>
-                </div>
-              </details>
-            </>
-          ) : <div className="space-y-3"><div className="skeleton h-16" /><div className="skeleton h-72" /><div className="skeleton h-40" /></div>}
-
-          <div className="rounded-xl border border-rule/80 bg-white p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <p className="font-display font-bold">Standard scenario suite</p>
-                <p className="text-xs text-graphite">Rear-end families inspired by <Term k="NCAP">Euro NCAP</Term>, with the default system. Click one to load it.</p>
-              </div>
-              <button className="btn-quiet" disabled={suiteBusy} onClick={() => { setSuiteBusy(true); api.suite().then((r) => setSuite(r.results)).finally(() => setSuiteBusy(false)) }}>
-                <Icon name="play" /> {suiteBusy ? 'Running…' : suite ? 'Run again' : 'Run the scenario suite'}
-              </button>
+  return <div className="space-y-5 p-4 sm:p-5">
+    <div className="flex flex-wrap items-end gap-3">
+      <label className="min-w-0 flex-1 text-xs font-semibold text-graphite">Scenario
+        <select className="mt-1 block w-full min-w-40 text-sm" value={presets.some(p => p.id === sc.id) ? sc.id : ''}
+          onChange={e => {const p = presets.find(p => p.id === e.target.value); if (p) setScenario({...p})}}>
+          <option value="" disabled>Custom inputs</option>
+          {presets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
+      </label>
+      <label className="min-w-0 flex-1 text-xs font-semibold text-graphite">Saved executions
+        <select translate="no" className="mt-1 block w-full min-w-40 text-sm" value="" onChange={e => void restore(e.target.value)}>
+          <option value="" disabled>Replay a saved run</option>
+          {recent.map(p => <option key={p.simulation_id} value={p.simulation_id}>{new Date(p.executed_at*1000).toLocaleTimeString()} · {p.scenario_id} · {p.simulation_id.slice(0,6)}</option>)}
+        </select>
+      </label>
+      <button className="btn-primary" disabled={busy} onClick={compare}><Icon name="play"/>{busy ? 'Running…' : 'Compare all presets'}</button>
+    </div>
+    {[error,catalogError,historyError,suiteError].map((e,i) => e && <p role="alert" className="break-words text-sm text-fail" key={i}>{e}</p>)}
+    {rows.length > 0 && <Comparison rows={rows} onSelect={open}/>}
+    <div className="grid gap-5 lg:grid-cols-[minmax(0,275px)_minmax(0,1fr)]">
+      <aside className="space-y-3">
+        {verified && <button className="btn-quiet w-full" onClick={() => patch(Object.fromEntries(systemKeys
+          .filter(k => verified[k] !== undefined).map(k => [k,verified[k]])))}><Icon name="link"/> Load revision parameters</button>}
+        {presets.length > 0 && fields(sc).map(([title,controls], index) =>
+          <details key={title} open={index < 2} className="rounded-xl border border-rule bg-white p-3.5">
+            <summary className="cursor-pointer font-display text-sm font-bold">{title}</summary>
+            <div className="mt-4 space-y-3.5">
+              {index === 0 && <label className="block text-xs font-semibold">Target motion
+                <select className="mt-1 w-full" value={sc.target} onChange={e => {
+                  const target = e.target.value as Scenario['target']
+                  patch({target, obstacle_speed_kph:target === 'pedestrian' ? 0 : target === 'braking_vehicle' ? sc.obstacle_speed_kph || 50 : sc.obstacle_speed_kph})
+                }}>
+                  <option value="vehicle">Constant speed</option><option value="braking_vehicle">Sudden braking</option>
+                  <option value="pedestrian">Pedestrian crossing</option>
+                </select>
+              </label>}
+              {controls.map(([key,label,unit,min,max,step]) =>
+                <label key={key} className="block text-xs">
+                  <span className="flex justify-between gap-1"><span className="font-medium">{label}</span>
+                    <span translate="no" className="readout font-semibold text-trace">{sc[key]} {unit}</span></span>
+                  <input type="range" min={min} max={max} value={sc[key]} step={step} className="mt-1 w-full" onChange={e => {
+                    const value = Number(e.target.value)
+                    patch(key === 'warning_lead_s' && value > 0 && sc.partial_lead_s > value
+                      ? {warning_lead_s:value,partial_lead_s:value} : {[key]:value})
+                  }}/>
+                </label>)}
+              {index === 2 && <p className="text-xs text-graphite">Lead times add to the emergency threshold. Zero disables that stage.</p>}
             </div>
-            {suite && (
-              <ul className="mt-3 grid gap-2 sm:grid-cols-2">
-                {suite.map((r) => (
-                  <li key={r.scenario.id}>
-                    <button onClick={() => setSc({ ...r.scenario })} className={`flex w-full items-center gap-3 rounded-lg border px-3 py-2.5 text-left text-sm transition hover:-translate-y-0.5 hover:shadow-card ${r.passed ? 'border-pass/40 bg-passsoft/60' : 'border-fail/40 bg-failsoft/70'}`}>
-                      <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-white ${r.passed ? 'bg-pass' : 'bg-fail'}`}><Icon name={r.passed ? 'check' : 'x'} className="h-3.5 w-3.5" /></span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block font-semibold">{r.scenario.name}</span>
-                        <span className="text-xs text-graphite">{r.passed ? `Safe · min TTC ${r.min_ttc_s.toFixed(2)} s` : `Impact at ${r.impact_speed_kph.toFixed(0)} km/h`}</span>
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
+          </details>)}
+        <p className="text-xs text-graphite">Changes run the model and save a new execution. Replaying a saved result uses the original samples.</p>
+      </aside>
+      <div className="min-w-0 space-y-4" key={r?.simulation_id}>
+        {r ? <>
+          <div role="status" className={'rounded-xl border p-4 ' + (r.passed ? 'border-pass/40 bg-passsoft text-pass' : r.collided ? 'border-fail/40 bg-failsoft text-fail' : 'border-signal bg-signalsoft')}>
+            <h3 className="font-display text-xl font-bold">{outcomeName[r.outcome]}{r.collided && ' · '+fmt(r.impact_speed_kph,'km/h',1)+' relative'}</h3>
+            <p translate="no" className="mt-1 text-sm text-graphite">{fmt(r.metrics.duration_s,'s')} elapsed · {fmt(r.metrics.min_gap_m,'m')} minimum gap · {fmt(r.metrics.peak_decel_mps2,'m/s²')} peak deceleration</p>
           </div>
-        </div>
+          <RoadScene result={r} onTime={setNow} seek={seek}/>
+          <StoryTimeline r={r} now={now} onSeek={onSeek}/>
+          <MotionPlots r={r} now={now} onSeek={onSeek}/>
+          <DistanceBudget r={r}/>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <strong>Try one change</strong>
+            {sc.ttc_threshold_s < 4 && <button className="btn-quiet" onClick={() => patch({ttc_threshold_s:Math.min(4,Number((sc.ttc_threshold_s+0.3).toFixed(3)))})}>Earlier request</button>}
+            {sc.ego_speed_kph > 10 && <button className="btn-quiet" onClick={() => patch({ego_speed_kph:sc.ego_speed_kph-10})}>10 km/h slower</button>}
+            {sc.brake_decel_mps2 < 12 && <button className="btn-quiet" onClick={() => patch({brake_decel_mps2:Math.min(12,sc.brake_decel_mps2+1)})}>Stronger brakes</button>}
+            {sc.sensor_latency_s > 0 && <button className="btn-quiet" onClick={() => patch({sensor_latency_s:sc.sensor_latency_s/2})}>Halve latency</button>}
+          </div>
+          <Evidence r={r}/>
+        </> : !error && <div role="status" className="skeleton h-64 p-4">Running simulation…</div>}
       </div>
     </div>
-  )
+  </div>
 }
