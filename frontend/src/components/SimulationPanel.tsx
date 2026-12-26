@@ -109,7 +109,7 @@ export function SimulationPanel({ scenario: sc, setScenario: setSc, verified }:
             <button onClick={applyVerified} disabled={usingVerified}
               className={`flex w-full items-center gap-2.5 rounded-xl border-2 px-3 py-2.5 text-left text-sm transition ${usingVerified ? 'border-pass/40 bg-passsoft text-pass' : 'border-dashed border-trace/50 bg-code-soft/60 hover:border-trace'}`}>
               <Icon name={usingVerified ? 'check' : 'link'} className="h-4 w-4 shrink-0" />
-              <span><span className="block font-semibold">{usingVerified ? 'Using your verified requirements' : 'Use my verified requirements'}</span><span className="text-xs text-graphite">AEB values from the current run</span></span>
+              <span><span className="block font-semibold">{usingVerified ? 'Using revision parameters' : 'Load revision parameters'}</span><span className="text-xs text-graphite">AEB values from the current run</span></span>
             </button>
           )}
           {GROUPS.map((g) => (

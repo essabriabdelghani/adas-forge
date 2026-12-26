@@ -1,0 +1,244 @@
+{
+ "meta": {
+  "dataset": "coco128",
+  "images": 128,
+  "instances": 330,
+  "cpu_cores": 1,
+  "machine": "x86_64",
+  "note": "COCO128 (train2017): optimistic scores, use for comparing models only."
+ },
+ "results": [
+  {
+   "name": "yolox_nano",
+   "ms_per_image": 18.6,
+   "classes": {
+    "bicycle": {
+     "instances": 6,
+     "ap50": 0.278,
+     "precision": 0.5,
+     "recall": 0.167,
+     "tp": 1,
+     "predicted": 2
+    },
+    "bus": {
+     "instances": 7,
+     "ap50": 0.714,
+     "precision": 0.714,
+     "recall": 0.714,
+     "tp": 5,
+     "predicted": 7
+    },
+    "car": {
+     "instances": 46,
+     "ap50": 0.186,
+     "precision": 0.778,
+     "recall": 0.152,
+     "tp": 7,
+     "predicted": 9
+    },
+    "motorcycle": {
+     "instances": 5,
+     "ap50": 0.8,
+     "precision": 0.8,
+     "recall": 0.8,
+     "tp": 4,
+     "predicted": 5
+    },
+    "person": {
+     "instances": 254,
+     "ap50": 0.639,
+     "precision": 0.815,
+     "recall": 0.52,
+     "tp": 132,
+     "predicted": 162
+    },
+    "truck": {
+     "instances": 12,
+     "ap50": 0.208,
+     "precision": 1.0,
+     "recall": 0.083,
+     "tp": 1,
+     "predicted": 1
+    }
+   },
+   "map50": 0.471,
+   "precision": 0.806,
+   "recall": 0.455,
+   "instances": 330
+  },
+  {
+   "name": "yolox_tiny",
+   "ms_per_image": 65.7,
+   "classes": {
+    "bicycle": {
+     "instances": 6,
+     "ap50": 0.333,
+     "precision": 1.0,
+     "recall": 0.167,
+     "tp": 1,
+     "predicted": 1
+    },
+    "bus": {
+     "instances": 7,
+     "ap50": 0.714,
+     "precision": 0.714,
+     "recall": 0.714,
+     "tp": 5,
+     "predicted": 7
+    },
+    "car": {
+     "instances": 46,
+     "ap50": 0.193,
+     "precision": 0.889,
+     "recall": 0.174,
+     "tp": 8,
+     "predicted": 9
+    },
+    "motorcycle": {
+     "instances": 5,
+     "ap50": 1.0,
+     "precision": 0.714,
+     "recall": 1.0,
+     "tp": 5,
+     "predicted": 7
+    },
+    "person": {
+     "instances": 254,
+     "ap50": 0.731,
+     "precision": 0.864,
+     "recall": 0.626,
+     "tp": 159,
+     "predicted": 184
+    },
+    "truck": {
+     "instances": 12,
+     "ap50": 0.167,
+     "precision": 0.667,
+     "recall": 0.167,
+     "tp": 2,
+     "predicted": 3
+    }
+   },
+   "map50": 0.523,
+   "precision": 0.853,
+   "recall": 0.545,
+   "instances": 330
+  },
+  {
+   "name": "yolox_s",
+   "ms_per_image": 272.6,
+   "classes": {
+    "bicycle": {
+     "instances": 6,
+     "ap50": 0.528,
+     "precision": 0.75,
+     "recall": 0.5,
+     "tp": 3,
+     "predicted": 4
+    },
+    "bus": {
+     "instances": 7,
+     "ap50": 0.714,
+     "precision": 0.833,
+     "recall": 0.714,
+     "tp": 5,
+     "predicted": 6
+    },
+    "car": {
+     "instances": 46,
+     "ap50": 0.368,
+     "precision": 0.688,
+     "recall": 0.239,
+     "tp": 11,
+     "predicted": 16
+    },
+    "motorcycle": {
+     "instances": 5,
+     "ap50": 0.8,
+     "precision": 0.8,
+     "recall": 0.8,
+     "tp": 4,
+     "predicted": 5
+    },
+    "person": {
+     "instances": 254,
+     "ap50": 0.795,
+     "precision": 0.868,
+     "recall": 0.724,
+     "tp": 184,
+     "predicted": 212
+    },
+    "truck": {
+     "instances": 12,
+     "ap50": 0.306,
+     "precision": 0.75,
+     "recall": 0.25,
+     "tp": 3,
+     "predicted": 4
+    }
+   },
+   "map50": 0.585,
+   "precision": 0.85,
+   "recall": 0.636,
+   "instances": 330
+  },
+  {
+   "name": "yolox_m",
+   "ms_per_image": 673.5,
+   "classes": {
+    "bicycle": {
+     "instances": 6,
+     "ap50": 0.66,
+     "precision": 0.667,
+     "recall": 0.333,
+     "tp": 2,
+     "predicted": 3
+    },
+    "bus": {
+     "instances": 7,
+     "ap50": 0.714,
+     "precision": 0.833,
+     "recall": 0.714,
+     "tp": 5,
+     "predicted": 6
+    },
+    "car": {
+     "instances": 46,
+     "ap50": 0.479,
+     "precision": 0.833,
+     "recall": 0.326,
+     "tp": 15,
+     "predicted": 18
+    },
+    "motorcycle": {
+     "instances": 5,
+     "ap50": 0.8,
+     "precision": 0.8,
+     "recall": 0.8,
+     "tp": 4,
+     "predicted": 5
+    },
+    "person": {
+     "instances": 254,
+     "ap50": 0.808,
+     "precision": 0.836,
+     "recall": 0.72,
+     "tp": 183,
+     "predicted": 219
+    },
+    "truck": {
+     "instances": 12,
+     "ap50": 0.565,
+     "precision": 1.0,
+     "recall": 0.5,
+     "tp": 6,
+     "predicted": 6
+    }
+   },
+   "map50": 0.671,
+   "precision": 0.837,
+   "recall": 0.652,
+   "instances": 330
+  }
+ ]
+}

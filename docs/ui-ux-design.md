@@ -15,7 +15,7 @@ The interface was redesigned so a first-time visitor understands **what ADAS-For
 ## 2. Design principles
 
 1. **Two surfaces, one meaning.** Dark *cockpit* panels = live or simulated (pipeline, road replay, video, code). Light *paper* sheets = what you read and edit (requirements, memory, exports).
-2. **Colour = role, everywhere.** Violet = generative AI (only the Writer), blue = deterministic code, cyan = memory, amber = you. Status colours (green pass, red fail, amber "needs you") are never reused for anything else.
+2. **Colour = role, everywhere.** Violet = generative AI (Parser enrichment and Writer), blue = deterministic code, cyan = memory, amber = you. Status colours (green pass, red fail, amber "needs you") are never reused for anything else.
 3. **ASIL is a heat ladder.** QM → D on one warm ramp, so "higher = hotter" reads without a legend.
 4. **Show the real thing, not an illustration.** The road scene replays `SimResult.samples`; the orchestration graph is driven by SSE events; loop counters come from the event stream.
 5. **Progressive explanation.** Every page has an eyebrow ("Step 2 · Orchestration"), a one-line purpose, a folded *How to read this page*, and dotted glossary terms with hover/focus definitions.
@@ -63,7 +63,7 @@ journey
 | Component | Purpose |
 |---|---|
 | `pages/OverviewPage.tsx` | Hero with live simulation, 5-step flow, real pipeline, principles, stack, glossary |
-| `components/Pipeline.tsx` → `OrchestrationGraph` | SVG LangGraph view: 8 agents, 3 critic loops (with ×n counters), gate bypass, judge stop branch |
+| `components/Pipeline.tsx` → `OrchestrationGraph` | SVG LangGraph view: 8 agents, 3 critic loops (with ×n counters), mandatory review, judge stop branch |
 | `components/RoadScene.tsx` | Animated top-down replay of a simulator run: radar cone, brake lights, gap, TTC gauge, scrubber, slow-mo |
 | `components/VerificationPanel.tsx` | Donut verdict, worst-case parameters with sources, verification matrix, verdict per requirement |
 | `components/TraceView.tsx` | 3-column trace graph with hover-to-follow-chain and coverage stats |
@@ -85,7 +85,7 @@ The first redesign showed the simulator; this pass makes it *explain itself*, so
 | "What happened, and when?" | A phase bar (cruising → latency → actuation → braking) with a playhead, and four moments (danger detected, AEB decides, brakes bite, impact/safe). Click a moment to jump the replay there | `SimExplainer.StoryTimeline`, `RoadScene` `seek` prop |
 | "Why did it crash?" | The initial gap split into *before danger / reaction delay / braking / margin* (or a hatched *missing* segment), plus one plain-language sentence | `SimExplainer.DistanceBudget` |
 | "What would fix it?" | One-click experiments: brake earlier, stronger brakes, drive slower, faster reactions. Each re-runs the real simulator | `SimExplainer.DistanceBudget` |
-| "Does my run pass?" | *Use my verified requirements* loads the AEB values the agents produced | `VerifyPage` → `SimulationPanel verified` |
+| "Does my run pass?" | *Load revision parameters* loads the AEB values the agents produced | `VerifyPage` → `SimulationPanel verified` |
 
 The gap and speed curves are still there, folded under **Engineering view** for experts.
 

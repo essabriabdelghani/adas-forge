@@ -30,6 +30,8 @@ class VideoParams(BaseModel):
     fov_deg: float = Field(90, ge=40, le=160)  # champ de vision horizontal de la caméra
     lane_mode: Literal["ego", "any"] = "ego"  # ego = seulement la voie du véhicule ; any = le véhicule le plus proche devant
     quality: Literal["fast", "accurate"] = "fast"  # accurate = modèle plus gros, meilleur sur les véhicules petits ou lointains
+    detector: Literal["yolox_nano", "yolox_tiny", "yolox_s", "yolox_m"] | None = None  # None : déduit de quality
+    confirm_frames: int = Field(3, ge=1, le=10)  # mesures consécutives sous le seuil avant de freiner
     closing_offset_kph: float = Field(0, ge=0, le=80)  # what-if : « et si on roulait X km/h plus vite que ce véhicule ? »
     ttc_threshold_s: float = Field(1.6, ge=0.3, le=4)
     sensor_latency_s: float = Field(0.1, ge=0, le=1)

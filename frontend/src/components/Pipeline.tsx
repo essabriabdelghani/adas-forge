@@ -112,7 +112,7 @@ export function OrchestrationGraph({ events, status, auto }: { events: RunEvent[
           })}
 
           {/* Gate bypass and judge stop */}
-          <Arc from={XS[6]} to={END} h={34} below label="nothing critical → auto-approved" used={done && auto ? 1 : 0} tone="#3DD6A0" />
+
           <g opacity={stopped ? 1 : 0.5}>
             <line x1={XS[1]} x2={XS[1]} y1={Y + R + 46} y2={Y + 98} stroke={stopped ? '#FF6B5A' : '#3A4A6B'} strokeDasharray="5 5" strokeWidth={stopped ? 2.2 : 1.4} />
             <rect x={XS[1] - 82} y={Y + 98} width={164} height={28} rx={14} fill={stopped ? '#3B1512' : '#121C33'} stroke={stopped ? '#FF6B5A' : '#2A3858'} />

@@ -16,12 +16,14 @@ import numpy as np
 from app.domain.models import Scenario
 from app.judge.aeb_sim import simulate
 from app.vision.controller import run_controller
+from app.vision.metrics import iou
+from app.vision.registry import DETECTORS, resolve
 from app.vision.detector import REAL_WIDTH_M, Detector
 from app.vision.schemas import Detection, VideoFrame, VideoParams, VideoResult, VideoSummary
 
-ANALYSIS_FPS = {"fast": 10, "accurate": 6}
 CORRIDOR = {"ego": 0.2, "any": 0.5}  # demi-largeur (fraction de l'image) de la zone où l'on cherche la cible
 TTC_CAP = 30.0
+SAME_TARGET_IOU = 0.3  # en dessous, la boîte suivie n'est plus le même véhicule
 MAX_BOX_W = 0.6  # une boîte plus large est un capot, un tableau de bord ou un faux positif
 MIN_DISTANCE_M = 2.0  # en dessous, l'estimation n'a pas de sens physique
 
@@ -45,7 +47,7 @@ def select_lead(dets: list[Detection], corridor: float = 0.2) -> int | None:
 
 def closing_speed(track: list[tuple[float, float]], t: float, window: float = 1.0) -> float | None:
     """Vitesse de rapprochement (m/s) par régression linéaire de la distance sur la dernière seconde."""
-    pts = [(tt, d) for tt, d in track if t - window <= tt <= t]
+    pts = [(tt, d) for tt, d in track if t - window - 1e-9 <= tt <= t]
     if len(pts) < 4:
         return None
     ts, ds = [p[0] for p in pts], [p[1] for p in pts]
@@ -63,13 +65,16 @@ def analyze_video(path: Path, detector: Detector, params: VideoParams, max_secon
     width, height = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or int(max_seconds * fps)
     limit = min(total, int(max_seconds * fps))
-    step = max(1, round(fps / ANALYSIS_FPS[params.quality]))
+    step = max(1, round(fps / DETECTORS[resolve(params.detector, params.quality)]["analysis_fps"]))
+    # Four observations need three full sampling intervals, even at 29.97 fps.
+    speed_window = max(1.0, 3 * step / fps)
     corridor = CORRIDOR[params.lane_mode]
 
     frames: list[VideoFrame] = []
     track: list[tuple[float, float]] = []
     ttcs: list[float | None] = []
     last_d, last_t, i = None, -9.0, 0
+    last_box: tuple[float, float, float, float] | None = None
     while i < limit and cap.grab():
         if i % step == 0:
             ok, img = cap.retrieve()
@@ -85,10 +90,15 @@ def analyze_video(path: Path, detector: Detector, params: VideoParams, max_secon
                         lead, raw = None, None
                 dist = closing = ttc = None
                 if lead is not None and raw is not None:
-                    dist = raw if last_d is None or t - last_t > 1.0 else 0.6 * raw + 0.4 * last_d  # lissage
+                    box = (dets[lead].x, dets[lead].y, dets[lead].w, dets[lead].h)
+                    if t - last_t > 1.0 or (last_box is not None and iou(last_box, box) < SAME_TARGET_IOU):
+                        track.clear()
+                        last_d = None
+                    last_box = box
+                    dist = raw if last_d is None else 0.6 * raw + 0.4 * last_d  # lissage
                     last_d, last_t = dist, t
                     track.append((t, dist))
-                    measured = closing_speed(track, t)
+                    measured = closing_speed(track, t, window=speed_window)
                     closing = (measured if measured is not None else 0.0) + params.closing_offset_kph / 3.6  # what-if éventuel
                     if closing > 0.3:
                         ttc = min(TTC_CAP, dist / closing)
@@ -102,7 +112,8 @@ def analyze_video(path: Path, detector: Detector, params: VideoParams, max_secon
             on_progress(min(0.99, i / max(limit, 1)))
     cap.release()
 
-    states, first_cmd = run_controller([f.t for f in frames], ttcs, params.ttc_threshold_s, params.sensor_latency_s, params.actuation_delay_s)
+    states, first_cmd = run_controller([f.t for f in frames], ttcs, params.ttc_threshold_s, params.sensor_latency_s, params.actuation_delay_s,
+                                       confirm=params.confirm_frames)
     for f, s in zip(frames, states):
         f.state = s  # type: ignore[assignment]
     summary = _summary(frames, params, first_cmd)
@@ -122,15 +133,15 @@ def _summary(frames: list[VideoFrame], params: VideoParams, first_cmd: float | N
     at = seen[-1] if seen else None  # dernière mesure disponible quand le freinage a été demandé
     notes: list[str] = []
     if not with_target and not with_dets:
-        notes.append("No vehicle was detected anywhere in this footage. Cars may be too small or too far (typical of low-resolution clips). Try Quality: Accurate, "
+        notes.append("No vehicle was detected anywhere in this footage. Cars may be too small or too far (typical of low-resolution clips). Try the Small or Medium detector, "
                      "a higher-resolution clip, or footage where a car is close ahead.")
     elif not with_target and params.lane_mode == "ego":
         notes.append(f"Vehicles were detected in {len(with_dets)} frames ({', '.join(f'{n} {k}' for k, n in labels.items())}), but none in your lane. "
                      "Set Lane to “Any vehicle ahead” to analyse the nearest one.")
     elif not with_target:
-        notes.append("Vehicles were detected, but too small or too close to the edges to estimate a distance. Try Quality: Accurate or a higher-resolution clip.")
+        notes.append("Vehicles were detected, but too small or too close to the edges to estimate a distance. Try the Small or Medium detector, or a higher-resolution clip.")
     elif not ttc_vals:
-        notes.append("A vehicle was seen but the distance to it never decreased: no collision risk in this footage.")
+        notes.append("No time-to-collision estimate was available. The track may be too short or the target may not be approaching.")
     what_if = None
     start = next((f for f in frames if f.distance_m and f.closing_mps and f.closing_mps > 0.5), None)
     if start:

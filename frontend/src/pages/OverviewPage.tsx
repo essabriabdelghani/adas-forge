@@ -14,12 +14,12 @@ const FLOW: { n: number; title: string; text: string; who: Role; icon: IconName;
   { n: 2, title: 'Draft', text: 'An LLM writes the requirements, guided by what memory recalls.', who: 'ai', icon: 'sparkles', view: 'agents' },
   { n: 3, title: 'Check', text: 'Plain code judges the rules, simulates the physics, hunts for failures.', who: 'code', icon: 'gauge', view: 'verify' },
   { n: 4, title: 'Decide', text: 'You approve, edit or send it back. Your comment can become a rule.', who: 'human', icon: 'user', view: 'review' },
-  { n: 5, title: 'Trace & export', text: 'Every requirement is linked to a block and a scenario, then exported as SysML v2.', who: 'code', icon: 'link', view: 'trace' },
+  { n: 5, title: 'Trace & export', text: 'Follow each revision to its blocks and executed tests. Export approved requirements.', who: 'code', icon: 'link', view: 'trace' },
 ]
 
 const PRINCIPLES: { icon: IconName; title: string; text: string; role: Role }[] = [
-  { icon: 'scale', title: 'The LLM never judges itself', text: 'Only one step is generative. Validators, the simulator and the adversary are deterministic code; when they object, the draft goes back to the writer.', role: 'code' },
-  { icon: 'lock', title: 'A real human gate', text: 'The run truly pauses (LangGraph interrupt + checkpoint). Nothing critical — ASIL C/D, failures — is approved without you.', role: 'human' },
+  { icon: 'scale', title: 'The LLM never judges itself', text: 'Deterministic checks evaluate each draft. Validation and simulation can request corrections.', role: 'code' },
+  { icon: 'lock', title: 'A real human gate', text: 'The run truly pauses (LangGraph interrupt + checkpoint). Every approval requires a named reviewer.', role: 'human' },
   { icon: 'brain', title: 'Memory that learns from you', text: 'Your rules, past decisions and standards notes are recalled on every run. Teach it once, it applies forever.', role: 'memory' },
 ]
 
@@ -44,7 +44,7 @@ export function OverviewPage({ run, go, health, onDemo, busy }: { run: Run; go: 
           <div className="motion-safe:animate-rise">
             <p className="eyebrow flex items-center gap-2 text-radar"><span className="h-1.5 w-1.5 rounded-full bg-radar" /> Agentic AI for automotive safety engineering</p>
             <h1 className="mt-3 font-display text-[34px] font-extrabold leading-[1.08] tracking-tight text-white sm:text-[42px]">
-              From a block diagram to <span className="bg-gradient-to-r from-radar to-ai-glow bg-clip-text text-transparent">verified, traceable</span> <Term k="ADAS" dark>ADAS</Term> requirements.
+              From a block diagram to <span className="bg-gradient-to-r from-radar to-ai-glow bg-clip-text text-transparent">reviewed, traceable</span> <Term k="ADAS" dark>ADAS</Term> requirements.
             </h1>
             <p className="mt-4 max-w-xl text-[15.5px] leading-relaxed text-cockpit-text">
               AI agents draft the requirements. <strong className="text-white">Deterministic code and a physics simulator check them.</strong> You make the final call — and the system remembers how you decide.

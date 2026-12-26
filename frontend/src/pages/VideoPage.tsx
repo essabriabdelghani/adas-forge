@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { VideoChart } from '../components/VideoChart'
+import { DetectorPicker } from '../components/DetectorPicker'
 import { Card, Stat } from '../components/ui/Card'
 import { Icon } from '../components/ui/Icon'
 import { Segmented } from '../components/ui/Segmented'
 import type { Run } from '../lib/nav'
-import type { AebState, VideoFrame, VideoParams, VideoResult } from '../types'
+import type { AebState, VideoFrame, VideoParams, VideoResult, DetectorName } from '../types'
 
 const DEFAULT_AEB = { ttc_threshold_s: 1.6, sensor_latency_s: 0.1, actuation_delay_s: 0.15, brake_decel_mps2: 8 }
 const COLOR: Record<AebState, string> = { clear: '#3DD6A0', warning: '#F2A516', braking: '#FF5A47' }
@@ -92,7 +93,7 @@ export function VideoPage({ run }: { run: Run }) {
   const [useVerified, setUseVerified] = useState(true)
   const [file, setFile] = useState<File | null>(null)
   const [ego, setEgo] = useState(50), [fov, setFov] = useState(90), [offset, setOffset] = useState(0)
-  const [lane, setLane] = useState<'ego' | 'any'>('ego'), [quality, setQuality] = useState<'fast' | 'accurate'>('fast')
+  const [lane, setLane] = useState<'ego' | 'any'>('ego'), [detector, setDetector] = useState<DetectorName>('yolox_tiny')
   const [videoId, setVideoId] = useState<string | null>(null)
   const [result, setResult] = useState<VideoResult | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -119,7 +120,7 @@ export function VideoPage({ run }: { run: Run }) {
   const start = async () => {
     if (!file) return
     setError(null); setResult(null); setVideoId(null)
-    const p: VideoParams = { ego_speed_kph: ego, fov_deg: fov, lane_mode: lane, quality, closing_offset_kph: offset, ...aeb }
+    const p: VideoParams = { ego_speed_kph: ego, fov_deg: fov, lane_mode: lane, quality: 'fast', detector, closing_offset_kph: offset, ...aeb }
     try { setVideoId((await api.uploadVideo(file, p)).video_id) } catch (e) { setError((e as Error).message) }
   }
   const done = result?.status === 'done' && videoId
@@ -156,16 +157,15 @@ export function VideoPage({ run }: { run: Run }) {
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="text-sm"><span className="mb-1 block font-semibold">Which vehicle to follow</span>
                 <Segmented<'ego' | 'any'> label="Lane" value={lane} onChange={setLane} options={[{ value: 'ego', label: 'My lane only' }, { value: 'any', label: 'Nearest ahead' }]} /></div>
-              <div className="text-sm"><span className="mb-1 block font-semibold">Detection quality</span>
-                <Segmented<'fast' | 'accurate'> label="Quality" value={quality} onChange={setQuality} options={[{ value: 'fast', label: 'Fast' }, { value: 'accurate', label: 'Accurate (slower)' }]} /></div>
             </div>
-            <p className="text-xs text-graphite">Nothing found? Choose “Nearest ahead” and “Accurate”: they help with clips where cars are small, far, or in the next lane.</p>
+            <DetectorPicker value={detector} onChange={setDetector} />
+            <p className="text-xs text-graphite">Nothing found? Choose “Nearest ahead” and “Small” or “Medium”: they help with clips where cars are small, far, or in the next lane.</p>
             <p className="text-xs text-graphite">“What-if” adds speed relative to the vehicle ahead, to answer: <em>what would the AEB have done if we were driving that much faster?</em> Leave it at 0 for the footage as it is.</p>
             <div className="border-t border-rule pt-3 text-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-semibold">AEB parameters</span>
-                {verified ? <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={useVerified} onChange={(e) => setUseVerified(e.target.checked)} className="h-4 w-4" />Use the values verified from your requirements</label>
-                  : <span className="chip">defaults: run the agents to use your verified values</span>}
+                {verified ? <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={useVerified} onChange={(e) => setUseVerified(e.target.checked)} className="h-4 w-4" />Use this revision’s simulation parameters</label>
+                  : <span className="chip">defaults: run the agents to load simulation parameters</span>}
               </div>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 <span className="chip">TTC threshold {aeb.ttc_threshold_s} s</span><span className="chip">latency {aeb.sensor_latency_s} s</span>
@@ -202,7 +202,7 @@ export function VideoPage({ run }: { run: Run }) {
                 </div>
                 <Icon name="arrow" className="mx-auto hidden h-6 w-6 text-graphite sm:block" />
                 <div className={`rounded-xl border-2 p-4 ${s.what_if.collided ? 'border-fail/50 bg-failsoft' : 'border-pass/50 bg-passsoft'}`}>
-                  <p className="text-sm text-graphite">With the AEB (your verified parameters)</p>
+                  <p className="text-sm text-graphite">With AEB (selected parameters)</p>
                   <p className={`font-display text-2xl font-bold ${s.what_if.collided ? 'text-fail' : 'text-pass'}`}>{s.what_if.collided ? `Collision at ${s.what_if.impact_speed_kph.toFixed(0)} km/h` : 'No collision'}</p>
                 </div>
               </div>

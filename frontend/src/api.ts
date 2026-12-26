@@ -1,4 +1,4 @@
-import type { Decision, Example, Health, Issue, MemoryItem, Policy, RiskMap, Scenario, SimResult, Snapshot, SystemModel, VideoParams, VideoResult } from './types'
+import type { EngineeringHistory, RunSummary, Decision, Example, Health, Issue, MemoryItem, Policy, RiskMap, Scenario, SimResult, Snapshot, SystemModel, VideoParams, VideoResult, Detectors } from './types'
 
 export const API = import.meta.env.VITE_API_URL ?? ''
 
@@ -17,6 +17,8 @@ export const api = {
   examples: () => call<Example[]>('/examples'),
   parse: (source: string) => call<{ model: SystemModel; issues: Issue[] }>('/diagram/parse', post({ source })),
   startRun: (source: string, title: string, policy: Policy) => call<{ run_id: string }>('/runs', post({ source, title, policy })),
+  recentRuns: () => call<RunSummary[]>('/runs'),
+  history: (id: string) => call<EngineeringHistory>(`/runs/${id}/history`),
   getRun: (id: string) => call<Snapshot>(`/runs/${id}`),
   review: (id: string, d: Decision) => call<{ ok: boolean }>(`/runs/${id}/review`, post(d)),
   simulate: (s: Partial<Scenario>) => call<SimResult>('/simulate', post(s)),
@@ -35,6 +37,7 @@ export const api = {
     if (!res.ok) { const d = await res.json().catch(() => null); throw new Error(d?.detail ? String(d.detail) : `${res.status} ${res.statusText}`) }
     return (await res.json()) as { video_id: string }
   },
+  detectors: () => call<Detectors>('/detectors'),
   getVideo: (id: string) => call<VideoResult>(`/video/${id}`),
   videoUrl: (id: string) => `${API}/api/video/${id}/file`,
   memory: (kind?: string) => call<MemoryItem[]>(`/memory${kind ? `?kind=${kind}` : ''}`),

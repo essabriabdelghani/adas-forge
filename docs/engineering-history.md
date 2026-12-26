@@ -1,0 +1,111 @@
+# Engineering history and human approval
+
+## Review workflow
+
+Open **Traceability → Engineering history** to reopen a recent run. The source diagram, changes, evidence and review outcomes are grouped by run revision. Download history JSON for the complete record, including failed attempts and the writer's prompt. Treat this file as sensitive engineering data.
+
+1. Generate a draft. Each generation attempt creates an immutable revision, including drafts returned to the writer for correction.
+2. Inspect the **Review** and **Verification** pages. The first shows blockers, warnings, the individual test status and exploratory failures. The second shows modeled collision outcomes and a separate timing test matrix.
+3. Enter your name. Save edits to create another revision and run checks again. A rejection records feedback against the reviewed revision and requests another draft. A rejection applies to the submitted set as a whole.
+4. Approve the exact revision after reviewing its results. The workflow reruns validation, simulation and the exploratory search. Changed evidence requires a fresh decision. A failed or missing mandatory check prevents approval.
+5. Export the approved revision as JSON, SysML text or a Mermaid diagram. The history JSON remains available independently of approval.
+
+Approval accepts the specification. It makes no claim that untested requirements have passed. The UI and the API preserve the planned verification method separately from the measured test status.
+
+## Identity and persistence
+
+The first run with this version initializes `DATA_DIR/engineering.db` using SQLite. There are no schema changes to `memory.db` or `checkpoints.db`. Pre-existing checkpoints lack the engineering records and are not imported. Back up all three databases together while the service is stopped.
+
+| Table | Contents |
+| --- | --- |
+| `runs` | Run UUID, title, original Mermaid source, creation time, status, last published revision and stable snapshot including model and block links |
+| `revisions` | Primary key `(run_id, revision)`, immutable requirement set, generation or edit provenance and time |
+| `evidence` | Execution ID, run/revision foreign key, stage, timestamp and executed results |
+| `reviews` | Submitted decision, reviewer, reviewed revision, request, reviewed evidence IDs, resulting revision, final evidence IDs, timestamps and outcome |
+
+The human-readable `REQ-nnn` can change after a new draft. Follow `uid` across the revisions in a run. A requirement version increments on changes to the label, text, blocks, ASIL, planned verification method or rationale. Review status is recorded independently. The source diagram and parsed model are fixed for a run.
+
+The writer cannot assign persistent identity. Generated rows reuse a UID for unique matches of the same block set and text, allowing the graph's numeric TTC correction. Ambiguous matches and other rewrites become additions and removals. Human edits retain the supplied current UID and version. The server assigns new UIDs for new rows. Run-to-run equivalence requires a future explicit engineering mapping.
+
+Every revision has a field-level `changes` array. For a given UID, follow the recorded before and after values, then the matching validation checks and requirement test links. An edit or rejection is attached to its input revision. Its `resulting_revision` points to the resulting review state. Each approval links the precise execution IDs that were reviewed and the fresh checks performed before publication. Times are Unix seconds.
+
+The review claim uses a conditional SQLite update. The final snapshot and review outcome publish in one transaction. A successful graph node alone cannot publish an approval. Long-term memory is updated separately after publication. Its failure is reported as a memory event and leaves the engineering record intact.
+
+The normal SQLite checkpointer supports resuming a paused revision after restart. An in-memory checkpointer supports review only while that process is alive. Published history remains readable in both cases. A process crash during an active worker may leave a running record and pending decision. There is no automatic replay of interrupted workers. EventSource history remains process-local.
+
+## API
+
+| Request | Result |
+| --- | --- |
+| `POST /api/runs` | Start a run with `source`, optional `title` and legacy `policy` |
+| `GET /api/runs` | Latest 100 run summaries |
+| `GET /api/runs/{id}` | Published state, revision, evidence IDs, pending review, blockers and any approval |
+| `GET /api/runs/{id}/history` | Source, snapshot, revisions, diffs, evidence, generation context and decisions |
+| `POST /api/runs/{id}/review` | Request an explicit edit, rejection or approval |
+| `GET /api/runs/{id}/export/{sysml or trace}` | Approved artifacts with run and revision references |
+
+A decision uses the current `pending_review.revision` and `pending_review.gate_id`. The gate ID identifies the precise review even when the same text is checked again. For example, if the server returned revision 2 and gate 6, an approval request would be:
+
+```json
+{"decision":"approve","reviewer":"Engineer A","revision":2,"gate_id":6}
+```
+
+Use the real values from the current snapshot. Only `edit` accepts a non-empty `requirements` array. Submit the entire edited set and preserve existing UID and version fields. Omitted rows are removed. A new row needs an unused display ID and no UID. Send optional `feedback` and `save_as_rule` to retain a reusable rule.
+
+HTTP 200 acknowledges the request. Wait for a new stable snapshot to determine its outcome. HTTP 409 indicates blockers, stale evidence, an unavailable checkpoint or a concurrent review. HTTP 422 indicates malformed input. Both legacy policy values require explicit human review. The reviewer name is self-declared. Authentication, tamper-resistant storage and project isolation are outside this implementation.
+
+## Executed evidence
+
+The writing ruleset `requirements/v1` records a pass or failure at each executed scope. R000 checks the set. R001 checks identifier format, R002 uniqueness, R003 one normative shall, R004 each block reference, R005 nonempty allocation, R007 numeric presence and R009 vague wording. R008 checks each mandatory block for coverage. R007 and R009 are warnings. Numeric presence does not establish unit consistency.
+
+The AEB profile currently recognizes a controller whose ID or label contains the word AEB or the phrase automatic emergency braking. Other profiles remain blocked and receive no AEB verdict. Invalid extracted parameters produce V001. Missing values are listed as assumptions and block approval. Missing, duplicate or mismatched scenario results produce V002. Their partial evidence is saved and the suite cannot confer a pass.
+
+The system suite records the scenario parameters, simulator identifier, time step, horizon, collision outcome, relative impact speed, minimum TTC and brake request time. The existing four illustrative cases use a 10 ms step and 20 s horizon. Their outcomes retain the documented limitations of the discrete 1D simulator, including time-step sensitivity and finite-horizon behavior. The seeded adversarial search remains exploratory. Review its results separately from the fixed acceptance suite.
+
+### Individual test aeb.ttc-request/v1
+
+This test applies only to a single linked controller with the simulation method and this complete wording, allowing the optional words in brackets:
+
+> The <controller label> shall request [emergency] braking when the time-to-collision is below <number> s [and the closing speed is positive].
+
+Before the first request the modeled vehicles have constant speeds. For positive closing speed, compute the expected command time independently as initial gap divided by relative speed in m/s, minus the specified TTC threshold, plus sensor latency. Compare it with the simulator's first brake request using one integration step of tolerance. The recorded link contains the requirement UID and version, scenario ID, expected time, actual time, tolerance and result.
+
+A missing command in an observable case fails. A crossing before the start or outside the observation window cannot establish a pass. Partial timing coverage is marked `incomplete` and blocks approval. A verified timing verdict requires passing observations for every suite case and no assumed parameters. A timing test can pass while the vehicle collides. Such a collision still blocks approval.
+
+Other obligations retain the legacy `not_simulable` status, displayed as untested. Using a quantity as a simulation parameter creates no independent test of that requirement. This release does not verify real hardware, detection range, warning behavior, physical road performance or compliance with automotive standards.
+
+## Regression checks
+
+From `backend`, run `python -m pytest -q`. The review-history tests exercise actual graph interrupts, the SQLite store and service reconstruction using temporary databases. They select the built-in offline writer. From `frontend`, run `npm ci` followed by `npm run build` for TypeScript and production bundling.
+
+### Observed offline run
+
+The AEB fusion regression used the existing offline writer, the deterministic validator, the 1D simulator and temporary SQLite databases. The reviewer in this run was a test fixture. This record documents a workflow test only.
+
+| Revision | Origin | REQ-004 version | TTC threshold | Collision cases passed | Result |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Generated | 1 | 1.6 s | 3/4 | Returned to writer |
+| 2 | Generated | 2 | 1.7 s | 4/4 | Awaited review |
+| 3 | Edited | 3 | 0.3 s | 0/4 | Approval blocked |
+| 4 | Edited | 4 | 2.4 s | 4/4 | Separate approval request and recheck succeeded |
+
+The UID stayed `3219ca62e86748b29b13b891e5a375d9`. The final revision had 48 executed validation checks. Its 30 km/h stationary-target case recorded a brake request at 2.49 s against an expected 2.50 s with a 0.01 s tolerance. One requirement passed the timing test and five remained untested. After reopening SQLite, the decision referenced evidence IDs 11–14 for review and 15–18 for final checks. IDs vary on subsequent runs.
+
+## P0.1 file inventory
+
+Each path in the last column is relative to its directory. The inventory covers this implementation, excluding independent detector work in the same workspace.
+
+| Directory | Change | Files |
+| --- | --- | --- |
+| `backend/app` | Created | `engineering.py`, `domain/revisions.py` |
+| `backend/app` | Modified | `agents/requirements.py`, `api/routes.py`, `deps.py`, `domain/models.py`, `services.py` |
+| `backend/app` | Modified | `graph/builder.py`, `graph/gate.py`, `graph/state.py`, `judge/requirements_validator.py`, `judge/verification.py` |
+| `backend/app` | Modified | `export/sysml.py`, `export/trace.py`, `llm/client.py`, `llm/mock.py` |
+| `backend/tests` | Created | `test_engineering.py`, `test_review_history.py` |
+| `backend/tests` | Modified | `test_api.py`, `test_graph.py`, `test_verification.py` |
+| `frontend/src` | Created | `components/RevisionHistory.tsx` |
+| `frontend/src` | Modified | `App.tsx`, `api.ts`, `types.ts`, `lib/agents.ts`, `lib/useRun.ts` |
+| `frontend/src/components` | Modified | `DiagramPanel.tsx`, `ExportPanel.tsx`, `Pipeline.tsx`, `RequirementsPanel.tsx`, `ReviewWorkspace.tsx`, `SimulationPanel.tsx`, `TraceView.tsx`, `VerificationPanel.tsx` |
+| `frontend/src/pages` | Modified | `AgentsPage.tsx`, `OverviewPage.tsx`, `ReviewPage.tsx`, `VerifyPage.tsx`, `VideoPage.tsx` |
+| Repository root | Created | `docs/engineering-history.md` |
+| Repository root | Modified | `README.md`, `docs/architecture.md`, `docs/ui-ux-design.md`, `docs/diagrams/02_langgraph.mmd`, `docs/diagrams/03_hitl_sequence.mmd` |

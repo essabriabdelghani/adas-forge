@@ -28,11 +28,12 @@ def test_health_examples_parse_sim_memory(client):
 
 def test_run_review_conflict_and_404(client, container):
     rid = client.post("/api/runs", json={"source": AEB, "title": "t"}).json()["run_id"]
-    wait_status(container.runs, rid, "waiting_review")
+    snap = wait_status(container.runs, rid, "waiting_review")
     assert client.get(f"/api/runs/{rid}").json()["pending_review"]
-    assert client.post(f"/api/runs/{rid}/review", json={"decision": "approve"}).status_code == 200
+    approval = {"decision": "approve", "reviewer": "Alex", "revision": snap["revision"], "gate_id": snap["evidence_ids"]["gate"]}
+    assert client.post(f"/api/runs/{rid}/review", json=approval).status_code == 200
     wait_status(container.runs, rid, "completed")
-    assert client.post(f"/api/runs/{rid}/review", json={"decision": "approve"}).status_code == 409
+    assert client.post(f"/api/runs/{rid}/review", json=approval).status_code == 409
     assert client.get("/api/runs/nope").status_code == 404
 
 
@@ -41,7 +42,10 @@ def test_adversary_and_exports(client, container):
     assert len(m["cells"]) == 180 and m["critical_gaps"]
     assert client.post("/api/adversary", json={"ttc_threshold_s": 99}).status_code == 422
     rid = client.post("/api/runs", json={"source": AEB, "title": "t", "policy": "always"}).json()["run_id"]
-    wait_status(container.runs, rid, "waiting_review")
+    snap = wait_status(container.runs, rid, "waiting_review")
+    assert client.get(f"/api/runs/{rid}/export/sysml").status_code == 409
+    container.runs.review(rid, {"decision": "approve", "reviewer": "Alex", "revision": snap["revision"], "gate_id": snap["evidence_ids"]["gate"]})
+    wait_status(container.runs, rid, "completed")
     sysml = client.get(f"/api/runs/{rid}/export/sysml")
     assert sysml.status_code == 200 and sysml.text.startswith("package")
     assert client.get(f"/api/runs/{rid}/export/trace").text.startswith("requirementDiagram")
@@ -67,4 +71,6 @@ def test_video_upload_flow_with_scripted_detector(client, container, tmp_path):
     assert client.get(f"/api/video/{vid}/file").status_code == 200
     assert client.post("/api/video", files={"file": ("notes.txt", b"hello", "text/plain")}).status_code == 415
     assert client.post("/api/video", files={"file": ("c.mp4", b"x", "video/mp4")}, data={"fov_deg": "5"}).status_code == 422
+    for invalid in ({"confirm_frames": "0"}, {"detector": "unknown"}):
+        assert client.post("/api/video", files={"file": ("c.mp4", b"x", "video/mp4")}, data=invalid).status_code == 422
     assert client.get("/api/video/nope").status_code == 404

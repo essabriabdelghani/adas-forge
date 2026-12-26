@@ -17,13 +17,13 @@ export interface AgentMeta { id: string; label: string; role: Role; icon: IconNa
 
 /** Same order as the LangGraph pipeline (parser → … → human). */
 export const AGENTS: AgentMeta[] = [
-  { id: 'parser', label: 'Parser', role: 'code', icon: 'scan', desc: 'Reads the diagram', long: 'Turns the Mermaid flowchart into a typed block model: sensors, controllers, actuators, HMI, actors.' },
+  { id: 'parser', label: 'Parser', role: 'ai', icon: 'scan', desc: 'Reads the diagram', long: 'Turns the Mermaid flowchart into a typed block model: sensors, controllers, actuators, HMI, actors.' },
   { id: 'judge', label: 'Judge', role: 'code', icon: 'scale', desc: 'Checks the rules', long: 'Plain-code checks of the model structure, then of every drafted requirement. It stops the run when the diagram is broken.' },
-  { id: 'memory', label: 'Memory', role: 'memory', icon: 'brain', desc: 'Recalls what you taught it', long: 'Searches your rules, your past reviews and the standards notes. Your rules always rank first.' },
-  { id: 'requirements', label: 'Writer', role: 'ai', icon: 'sparkles', desc: 'Drafts requirements', long: 'The only generative step: an LLM drafts requirements with an ASIL, a verification method and a rationale.' },
-  { id: 'verifier', label: 'Verifier', role: 'code', icon: 'gauge', desc: 'Simulates the physics', long: 'Builds the weakest car the requirements still allow and drives it through the braking scenarios.' },
-  { id: 'adversary', label: 'Adversary', role: 'code', icon: 'target', desc: 'Hunts for failures', long: 'Searches thousands of speed and distance combinations for the ones that break the system.' },
-  { id: 'gate', label: 'Gate', role: 'code', icon: 'gate', desc: 'Decides if you are needed', long: 'Asks you only when something is critical: ASIL C or D, judge warnings or failing scenarios.' },
+  { id: 'memory', label: 'Memory', role: 'memory', icon: 'brain', desc: 'Recalls what you taught it', long: 'Searches your rules, your past reviews and the standards notes. Relevant rules receive a ranking bonus.' },
+  { id: 'requirements', label: 'Writer', role: 'ai', icon: 'sparkles', desc: 'Drafts requirements', long: 'An LLM drafts requirements with an ASIL, a verification method and a rationale.' },
+  { id: 'verifier', label: 'Verifier', role: 'code', icon: 'gauge', desc: 'Simulates the physics', long: 'Runs the AEB model and checks supported brake request timing requirements.' },
+  { id: 'adversary', label: 'Adversary', role: 'code', icon: 'target', desc: 'Hunts for failures', long: 'Samples speed and distance combinations for the ones that break the system.' },
+  { id: 'gate', label: 'Gate', role: 'code', icon: 'gate', desc: 'Checks approval conditions', long: 'Every revision needs human approval. Failed checks block approval.' },
   { id: 'human', label: 'You', role: 'human', icon: 'user', desc: 'Final decision', long: 'Approve, edit, or send the draft back. A comment can become a rule the agents keep forever.' },
 ]
 

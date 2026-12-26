@@ -4,7 +4,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class BlockKind(str, Enum):
@@ -58,6 +58,8 @@ class Issue(BaseModel):
 
 class Requirement(BaseModel):
     id: str  # REQ-001
+    uid: str | None = None  # assigned by the server, independent of the display id
+    version: int = Field(default=1, ge=1)
     text: str
     block_ids: list[str] = Field(default_factory=list)  # blocs qui satisfont l'exigence
     asil: Asil = Asil.QM
@@ -67,6 +69,8 @@ class Requirement(BaseModel):
 
 
 class TraceLink(BaseModel):
+    requirement_uid: str
+    version: int
     source_id: str
     target_id: str
     relation: Literal["satisfies", "verifies", "derives"]
@@ -108,10 +112,31 @@ class SimResult(BaseModel):
 class ReviewDecision(BaseModel):
     """Réponse de l'humain au point d'approbation (human-in-the-loop)."""
 
+    model_config = ConfigDict(extra="forbid")
     decision: Literal["approve", "edit", "reject"]
-    requirements: list[Requirement] | None = None  # pour approve/edit
+    reviewer: str = Field(min_length=1, max_length=128)
+    revision: int = Field(ge=1, strict=True)
+    gate_id: int = Field(ge=1, strict=True)
+    requirements: list[Requirement] | None = None  # edit only
     feedback: str | None = None  # pour reject (ou commentaire)
     save_as_rule: bool = False  # → mémoire procédurale
+
+    @field_validator("reviewer")
+    @classmethod
+    def named_reviewer(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Enter the reviewer's name.")
+        return value.strip()
+
+    @model_validator(mode="after")
+    def valid_action(self):
+        if self.decision == "edit" and not self.requirements:
+            raise ValueError("An edit requires a non-empty replacement set.")
+        if self.decision != "edit" and self.requirements is not None:
+            raise ValueError("Only edit may supply requirements. Approve the reviewed revision separately.")
+        if self.save_as_rule and not (self.feedback or "").strip():
+            raise ValueError("Saving a rule requires feedback.")
+        return self
 
 
 class RunEvent(BaseModel):
@@ -129,12 +154,16 @@ MemoryKind = Literal["semantic", "episodic", "procedural"]
 # ---------- Étape 5 : vérification par simulation ----------
 class ReqVerdict(BaseModel):
     req_id: str
-    status: Literal["verified", "failed", "not_simulable"]
+    requirement_uid: str | None = None
+    version: int = 1
+    status: Literal["verified", "failed", "incomplete", "not_simulable"]
     detail: str = ""
-    scenario_ids: list[str] = Field(default_factory=list)  # scénarios en échec
+    scenario_ids: list[str] = Field(default_factory=list)
 
 
 class ScenarioOutcome(BaseModel):
+    scenario: Scenario
+    brake_request_s: float | None
     scenario_id: str
     name: str
     passed: bool
@@ -143,12 +172,15 @@ class ScenarioOutcome(BaseModel):
 
 
 class VerificationReport(BaseModel):
+    simulator: str = "aeb-1d/v1"
+    step_s: float
+    horizon_s: float
     params: dict[str, float]  # système « pire cas » autorisé par les exigences
     sources: dict[str, list[str]]  # paramètre -> exigences d'où il vient
     assumed: list[str]  # paramètres absents des exigences (valeur par défaut)
     outcomes: list[ScenarioOutcome]
     verdicts: list[ReqVerdict]
-    links: list[dict]  # {scenario_id, req_id, passed} : liens « verifies »
+    links: list[dict]  # executed requirement assertions, distinct from system outcomes
     all_passed: bool
     suggestion: str | None = None
     suggested_ttc_s: float | None = None

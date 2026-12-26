@@ -20,36 +20,34 @@ flowchart LR
 
 ## LangGraph state machine (steps 3 to 7)
 
-Two automatic critics send the draft back to the agent: the structural judge and the physics simulation. The adversary runs before the conditional gate, which asks the human only when something is critical.
+Generated revisions can retry validation and simulation. Every edit creates a new revision for human review. Approval reruns the checks against the exact reviewed revision. See [Engineering history](engineering-history.md) for evidence and approval semantics.
 
 ```mermaid
 stateDiagram-v2
   [*] --> parse
   parse --> check_model
-  check_model --> invalid_model: structural errors
-  invalid_model --> [*]
-  check_model --> retrieve_memory: model is consistent
+  check_model --> [*]: invalid model
+  check_model --> retrieve_memory: valid model
   retrieve_memory --> draft_requirements
-  draft_requirements --> validate
-  validate --> draft_requirements: judge errors, attempts left
-  validate --> verify: no errors
-  verify --> draft_requirements: simulation fails, threshold suggested
-  verify --> adversary: simulation passes
+  draft_requirements --> validate: save generated revision
+  validate --> draft_requirements: errors and retries available
+  validate --> gate: invalid or unsupported
+  validate --> verify: valid AEB revision
+  verify --> draft_requirements: suggested correction and retries available
+  verify --> gate: invalid parameters or incomplete suite
+  verify --> adversary: suite recorded
   adversary --> gate
-  gate --> human_review: ASIL C or D, warnings, failures, or always mode
-  gate --> apply_decision: nothing critical, auto-approved
-  human_review --> reject_prep: reject with feedback
-  reject_prep --> draft_requirements
-  human_review --> apply_decision: approve or edit
-  apply_decision --> human_review: judge refuses the version
-  apply_decision --> reverify: valid
-  reverify --> commit
+  gate --> human_review: new revision, blocker or changed evidence
+  human_review --> apply_decision: named reviewer, revision and gate ID
+  apply_decision --> retrieve_memory: reject
+  apply_decision --> validate: edit creates revision or approve rechecks
+  gate --> commit: explicit approval and unchanged passing evidence
   commit --> [*]
 ```
 
 ## Human-in-the-loop sequence
 
-The run really pauses: state is checkpointed, the server holds no thread, and resuming works even after a restart with the SQLite checkpointer.
+A paused run releases its worker. Resuming after a restart requires the matching SQLite checkpoint and engineering database.
 
 ```mermaid
 sequenceDiagram
@@ -57,31 +55,34 @@ sequenceDiagram
   participant UI as Frontend
   participant API as FastAPI
   participant G as LangGraph
-  participant CP as Checkpointer
-  participant J as Judge
-  participant M as Long-term memory
+  participant CP as SQLite checkpoint
+  participant DB as Engineering history
   H->>UI: Generate requirements
   UI->>API: POST /api/runs
-  API->>G: start thread (run id)
-  UI-->>API: GET /events (SSE)
-  G->>M: search (blocks, feedback)
-  M-->>G: rules, past reviews, knowledge
-  G->>J: validate drafted requirements
-  J-->>G: issues
-  G->>CP: save state
-  G-->>UI: interrupt (requirements + issues)
-  Note over G,CP: run is paused, nothing is running
-  H->>UI: edit / approve / send back
-  UI->>API: POST /review
-  API->>G: resume with the decision
-  G->>J: re-check the human version
-  G->>M: store episode (+ rule if requested)
-  G-->>UI: run_completed (trace links)
+  API->>DB: Persist input and run ID
+  API->>G: Start run
+  loop Draft correction
+    G->>DB: Save revision, identity, checks and executed evidence
+  end
+  G->>CP: Interrupt for human decision
+  API->>DB: Publish waiting snapshot
+  API-->>UI: Review required
+  H->>UI: Approve, edit or reject
+  UI->>API: POST /review with reviewer, revision and gate ID
+  API->>DB: Claim current review and record request
+  API->>G: Resume matching checkpoint
+  G->>DB: Append new evidence
+  alt Explicit approval with matching passing checks
+    API->>DB: Publish approval and trace atomically
+  else Rejected, edited or evidence changed
+    G->>CP: Interrupt again
+    API->>DB: Publish new review and decision outcome
+  end
 ```
 
 ## Short-term and long-term memory
 
-Short-term is the per-run graph state. Long-term has three kinds, and explicit human rules are ranked first in retrieval.
+Short-term is the per-run graph state. Long-term has three kinds, and relevant procedural rules receive a ranking bonus.
 
 ```mermaid
 flowchart TB

@@ -1,5 +1,7 @@
 from app.domain.models import Requirement
 from app.examples import EXAMPLES
+from app.export.trace import to_requirement_diagram
+from app.graph.gate import approval_blockers
 from app.judge.adversary import critical_gaps, risk_map, worst_cases
 from app.judge.mermaid_parser import parse_mermaid
 from app.judge.param_extractor import extract_worst_case
@@ -16,7 +18,8 @@ def good_set(ttc="2.4"):
     return [
         req(1, "The Front Radar shall detect objects up to 150 m with an end-to-end latency of at most 100 ms.", ["RAD"]),
         req(2, "The Sensor Fusion shall output the object list within 20 ms after the radar message.", ["FUS"]),
-        req(3, f"The AEB Controller shall request braking when the time-to-collision is below {ttc} s.", ["AEB"]),
+        req(3, f"The AEB Controller shall request braking when the time-to-collision is below {ttc} s.", ["AEB"]).model_copy(
+            update={"verification": "simulation"}),
         req(4, "The Brake Actuator shall achieve a deceleration of at least 8 m/s² within 150 ms of a request.", ["BRK"]),
         req(5, "The Driver Warning shall warn the driver at least 0.8 s before braking.", ["HMI"]),
     ]
@@ -40,8 +43,51 @@ def test_verification_catches_a_threshold_that_looks_fine_on_paper():
     rep = verify(good_set("0.3"), MODEL)  # seuil de 0,3 s : beaucoup trop tardif
     assert not rep.all_passed and rep.suggested_ttc_s and rep.suggested_ttc_s > 0.3
     status = {v.req_id: v.status for v in rep.verdicts}
-    assert status["REQ-003"] == "failed" and status["REQ-005"] == "not_simulable"
+    # A timely brake request and a collision can coexist.
+    assert status["REQ-003"] == "verified" and status["REQ-005"] == "not_simulable"
     assert all(l["req_id"] != "REQ-005" for l in rep.links)
+
+
+def test_actual_trigger_measurements_and_untested_inputs():
+    reqs = good_set()
+    rep = verify(reqs, MODEL)
+    assert rep.all_passed and len(rep.links) == 4
+    assert all(t["req_id"] == "REQ-003" and t["observed_s"] is not None for t in rep.links)
+    assert rep.verdicts[0].status == "not_simulable"  # radar latency is an input
+    reqs[2].text += " It shall also flash a warning."
+    assert not verify(reqs, MODEL).links
+
+
+def test_timing_evidence_only_applies_to_the_modeled_aeb_controller():
+    reqs = good_set()
+    reqs[2].block_ids = ["FUS"]
+    reqs[2].text = reqs[2].text.replace("AEB Controller", "Sensor Fusion")
+    assert not verify(reqs, MODEL).links
+
+
+def test_partially_observable_timing_is_neither_untested_nor_verified():
+    reqs = good_set("3.5")  # 80 km/h case already starts below the threshold
+    rep = verify(reqs, MODEL)
+    assert rep.all_passed and len(rep.links) == 3 and all(t["passed"] for t in rep.links)
+    assert rep.verdicts[2].status == "incomplete"
+    assert approval_blockers([], rep.model_dump(), "aeb")
+    assert "- verifies ->" not in to_requirement_diagram(MODEL, reqs, rep)
+
+
+def test_trace_cannot_apply_old_verdicts_to_a_new_version():
+    reqs = good_set()
+    rep = verify(reqs, MODEL)
+    reqs[2].version += 1
+    assert "- verifies ->" not in to_requirement_diagram(MODEL, reqs, rep)
+
+
+def test_conflicting_thresholds_have_distinct_measured_verdicts():
+    reqs = good_set("1.7")
+    reqs.append(good_set("2.4")[2].model_copy(update={"id": "REQ-006"}))
+    rep = verify(reqs, MODEL)
+    assert rep.all_passed and rep.verdicts[2].status == "failed"
+    assert rep.verdicts[-1].status == "verified"
+    assert all(not t["passed"] for t in rep.links if t["req_id"] == "REQ-003")
 
 
 def test_verification_passes_a_safe_set_and_follows_the_suggestion():

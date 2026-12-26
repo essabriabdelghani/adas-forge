@@ -42,6 +42,15 @@ def test_controller_latency_delay_and_release():
     assert run_controller([0.0, 0.1], [None, 5.0], 1.6, 0.1, 0.1)[1] is None
 
 
+def test_confirmation_counts_distinct_measurements_despite_latency():
+    # The reading at zero remains visible for three ticks before the next one arrives.
+    times = [0.0, 0.2, 0.21, 0.22, 0.4]
+    assert run_controller(times, [0.5, 3, 3, 3, 3], 1.6, 0.2, 0, confirm=3)[1] is None
+    # Multiple samples can become available together. A safe reading breaks the streak.
+    times = [0, 0.1, 0.2, 0.4, 0.5]
+    assert run_controller(times, [0.5, 3, 0.5, 3, 3], 1.6, 0.2, 0, confirm=2)[1] is None
+
+
 class ScriptedDetector:
     """Voiture cible qui se rapproche de 40 m à 8 m en 4 s (8 m/s) ; image 640 px, caméra 90°."""
     def __init__(self, fps=25.0, step=2):
@@ -65,7 +74,7 @@ def make_video(path, seconds=4.0, fps=25):
 def test_analysis_of_an_approaching_car_triggers_braking(tmp_path):
     video = tmp_path / "v.mp4"
     make_video(video)
-    res = analyze_video(video, ScriptedDetector(), VideoParams(fov_deg=90, ttc_threshold_s=1.6), max_seconds=10)
+    res = analyze_video(video, ScriptedDetector(), VideoParams(fov_deg=90, ttc_threshold_s=1.6, confirm_frames=1), max_seconds=10)
     s = res.summary
     assert res.status == "done" and s.frames_with_target == s.frames_analyzed
     assert s.first_brake_s is not None and 2.8 < s.first_brake_s < 3.7        # TTC < 1,6 s autour de 3,4 s
@@ -138,3 +147,37 @@ def test_nothing_detected_gives_an_actionable_note(tmp_path):
     make_video(video, seconds=2)
     res = analyze_video(video, Nothing(), VideoParams(), max_seconds=10)
     assert res.summary.frames_with_detections == 0 and any("No vehicle was detected anywhere" in n for n in res.summary.notes)
+
+
+def test_confirmation_delays_braking_slightly(tmp_path):
+    video = tmp_path / "v.mp4"
+    make_video(video)
+    one = analyze_video(video, ScriptedDetector(), VideoParams(fov_deg=90, confirm_frames=1), max_seconds=10).summary.first_brake_s
+    three = analyze_video(video, ScriptedDetector(), VideoParams(fov_deg=90, confirm_frames=3), max_seconds=10).summary.first_brake_s
+    assert one is not None and three is not None
+    assert 0 < three - one <= 0.35
+
+
+def test_medium_sampling_estimates_speed_at_fractional_frame_rate(tmp_path):
+    video = tmp_path / "medium.mp4"
+    make_video(video, fps=29.97)
+    params = VideoParams(detector="yolox_m")
+    result = analyze_video(video, ScriptedDetector(fps=29.97, step=10), params)
+    assert result.summary.min_ttc_s is not None
+    assert any(f.closing_mps and f.closing_mps > 5 for f in result.frames)
+
+
+def test_video_store_only_accepts_generated_ids_and_keeps_legacy_files(container):
+    from app.vision.service import VideoNotFound
+
+    videos = container.videos
+    vid, folder = videos.new_dir()
+    assert len(vid) == 32
+    for identifier in (vid, "deadbeef"):
+        path = folder.parent / identifier / "video.mp4"
+        path.parent.mkdir(exist_ok=True)
+        path.touch()
+        assert videos.video_path(identifier) == path
+    for invalid in ("", ".", "..", "not-an-id"):
+        with pytest.raises(VideoNotFound):
+            videos._folder(invalid)

@@ -1,13 +1,7 @@
-"""Graphe LangGraph (étapes 3 à 7).
-
-parse → check_model → retrieve_memory → draft ⇄ validate → verify ⇄ draft → adversary → gate
-gate → (auto) apply_decision   |   (humain requis) human_review → apply_decision / reject_prep → draft
-apply_decision → reverify → commit
-
-Deux critiques automatiques renvoient le brouillon à l'agent : le juge de forme (étape 2) et la simulation (étape 5).
-"""
+"""Versioned drafts and human decisions with independent, durable execution evidence."""
 from __future__ import annotations
 
+from pydantic import ValidationError
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
@@ -16,23 +10,25 @@ from app.agents import requirements as req_agent
 from app.config import Settings
 from app.domain.models import Issue, ReviewDecision, Requirement, SystemModel, TraceLink
 from app.graph.bus import EventBus
-from app.graph.gate import gate_reasons
+from app.domain.revisions import assign_identities
+from app.engineering import EngineeringStore
+from app.graph.gate import approval_blockers, gate_reasons
 from app.graph.state import RunState
 from app.judge.adversary import worst_cases
 from app.judge.mermaid_parser import parse_mermaid
 from app.judge.model_checker import check_model
 from app.judge.requirements_validator import errors, validate_requirements
-from app.judge.verification import verify
+from app.judge.verification import IncompleteSuiteError, is_aeb_controller, verify
 from app.llm.client import LLMClient
 from app.memory.long_term import MemoryStore
 
 
-def build_graph(llm: LLMClient, memory: MemoryStore, bus: EventBus, checkpointer, settings: Settings):
+def build_graph(llm: LLMClient, memory: MemoryStore, bus: EventBus, checkpointer, settings: Settings, history: EngineeringStore):
     def rid(state: RunState) -> str:
         return state["run_id"]
 
     def reqs_of(state: RunState) -> list[Requirement]:
-        return [Requirement(**q) for q in state["requirements"]]
+        return [Requirement(**q) for q in state.get("requirements", [])]
 
     # ---------- étapes 2-3 : parser, juge de forme, mémoire, agent exigences ----------
     def parse_node(state: RunState):
@@ -42,7 +38,8 @@ def build_graph(llm: LLMClient, memory: MemoryStore, bus: EventBus, checkpointer
         if not errors(issues):
             model = parser_agent.enrich_blocks(llm, model)
         bus.emit(r, "agent_finished", "parser", f"{len(model.blocks)} blocks, {len(model.links)} links", model=model.model_dump(mode="json"))
-        return {"model": model.model_dump(mode="json"), "model_issues": [i.model_dump() for i in issues],
+        aeb = any(is_aeb_controller(b) for b in model.blocks)
+        return {"profile": "aeb" if aeb else "unsupported", "model": model.model_dump(mode="json"), "model_issues": [i.model_dump() for i in issues],
                 "status": "running", "attempts": 0, "feedback": None, "rejected_once": False,
                 "policy": state.get("policy") or settings.hitl_policy}
 
@@ -71,138 +68,148 @@ def build_graph(llm: LLMClient, memory: MemoryStore, bus: EventBus, checkpointer
         judge = "; ".join(i["message"] for i in state.get("validation_issues", []) if i["severity"] == "error")
         parts = [state.get("feedback") or "", f"JUDGE ERRORS: {judge}" if judge else "", state.get("verify_feedback") or ""]
         full_feedback = " | ".join(p for p in parts if p) or None
-        reqs = req_agent.draft(llm, SystemModel(**state["model"]), state.get("memories", []), full_feedback)
+        provenance = {"attempt": attempt}
+        reqs = req_agent.draft(llm, SystemModel(**state["model"]), state.get("memories", []), full_feedback, provenance)
+        result = new_revision(state, reqs, "generated", provenance)
         bus.emit(r, "agent_finished", "requirements", f"{len(reqs)} requirement(s) drafted", attempt=attempt)
-        return {"requirements": [q.model_dump(mode="json") for q in reqs], "attempts": attempt, "verify_feedback": None}
+        return {**result, "attempts": attempt, "decision": None}
+
+    def new_revision(state, proposed, origin, provenance):
+        rev = state.get("revision", 0) + 1
+        reqs = assign_identities(reqs_of(state), proposed, human=origin == "edited")
+        data = [q.model_dump(mode="json") for q in reqs]
+        history.revision(rid(state), rev, origin, provenance, data)
+        return {"revision": rev, "origin": origin, "requirements": data, "verification": None,
+                "verify_feedback": None, "adversary": [], "validation_issues": [], "validation_checks": [],
+                "gate_reasons": [], "blockers": [], "trace": [], "auto": False, "reviewed_evidence": None,
+                "evidence_ids": {}}
+
+    def record(state, stage, payload):
+        key = history.record(rid(state), state["revision"], stage, payload)
+        return {**state.get("evidence_ids", {}), stage: key}
+
+    def can_retry(state):
+        return not state.get("decision") and state["attempts"] < settings.max_validation_attempts
 
     def validate_node(state: RunState):
-        r = rid(state)
+        r, checks = rid(state), []
         bus.emit(r, "agent_started", "judge", "Validating requirements")
-        issues = validate_requirements(reqs_of(state), SystemModel(**state["model"]))
-        errs = errors(issues)
-        bus.emit(r, "judge", "judge", f"{len(errs)} error(s), {len(issues) - len(errs)} warning(s)", issues=[i.model_dump() for i in issues])
-        return {"validation_issues": [i.model_dump() for i in issues]}
+        issues = validate_requirements(reqs_of(state), SystemModel(**state["model"]), checks=checks)
+        data = [i.model_dump() for i in issues]
+        ids = record(state, "validation", {"ruleset": "requirements/v1", "checks": checks, "issues": data})
+        bus.emit(r, "judge", "judge", f"{len(errors(issues))} error(s)", issues=data)
+        return {"validation_issues": data, "validation_checks": checks, "verification": None, "adversary": [],
+                "evidence_ids": ids}
 
     def after_validate(state: RunState):
-        has_errors = any(i["severity"] == "error" for i in state["validation_issues"])
-        return "draft_requirements" if has_errors and state["attempts"] < settings.max_validation_attempts else "verify"
+        if any(i["severity"] == "error" for i in state["validation_issues"]):
+            return "draft_requirements" if can_retry(state) else "gate"
+        return "verify" if state["profile"] == "aeb" else "gate"
 
-    # ---------- étape 5 : vérification par simulation ----------
     def verify_node(state: RunState):
         r = rid(state)
-        bus.emit(r, "agent_started", "verifier", "Simulating the worst-case system the requirements allow")
-        rep = verify(reqs_of(state), SystemModel(**state["model"]))
-        n_bad = sum(not o.passed for o in rep.outcomes)
-        bus.emit(r, "verification", "verifier", "All scenarios pass" if rep.all_passed else f"{n_bad} scenario(s) fail: {rep.suggestion}",
-                 report=rep.model_dump(mode="json"))
-        retry = (not rep.all_passed) and rep.suggested_ttc_s is not None and state.get("attempts", 0) < settings.max_validation_attempts
+        bus.emit(r, "agent_started", "verifier", "Running the AEB suite and applicable requirement tests")
+        try:
+            rep = verify(reqs_of(state), SystemModel(**state["model"]))
+        except (ValidationError, IncompleteSuiteError) as exc:
+            if isinstance(exc, IncompleteSuiteError):
+                issue = Issue(code="V002", message=str(exc)).model_dump()
+                details = exc.evidence
+            else:
+                issue = Issue(code="V001", message=f"Invalid simulation parameter: {exc.errors()[0]['loc']}").model_dump()
+                details = {}
+            ids = record(state, "verification_error", {"issue": issue, **details})
+            return {"validation_issues": [*state["validation_issues"], issue], "verification": None, "evidence_ids": ids}
+        data = rep.model_dump(mode="json")
+        ids = record(state, "verification", data)
+        bus.emit(r, "verification", "verifier", "Scenario suite passed" if rep.all_passed else "Scenario suite failed",
+                 report=data)
+        retry = not rep.all_passed and rep.suggested_ttc_s is not None and can_retry(state)
         fb = f"VERIFICATION FAILED: {rep.suggestion} SUGGESTED_TTC_S={rep.suggested_ttc_s}" if retry else None
-        return {"verification": rep.model_dump(mode="json"), "verify_feedback": fb}
+        return {"verification": data, "verify_feedback": fb, "evidence_ids": ids}
 
     def after_verify(state: RunState):
+        if not state.get("verification"):
+            return "gate"
         return "draft_requirements" if state.get("verify_feedback") else "adversary"
 
-    # ---------- étape 6 : agent adversaire ----------
     def adversary_node(state: RunState):
         r = rid(state)
-        bus.emit(r, "agent_started", "adversary", "Hunting for scenarios that break the system")
-        params = (state.get("verification") or {}).get("params", {})
-        worst = worst_cases(params, limit=3)
-        msg = (f"{len(worst)} failing scenario(s), worst impact {worst[0].impact_speed_kph:.0f} km/h" if worst
-               else "No failing scenario found in the sampled space")
-        bus.emit(r, "adversary", "adversary", msg, worst=[w.model_dump(mode="json") for w in worst])
-        return {"adversary": [w.model_dump(mode="json") for w in worst]}
+        bus.emit(r, "agent_started", "adversary", "Exploring failure scenarios")
+        worst = worst_cases(state["verification"]["params"], limit=3, samples=200, seed=42)
+        data = [w.model_dump(mode="json") for w in worst]
+        ids = record(state, "adversary", {"seed": 42, "samples": 200, "limit": 3, "worst": data})
+        bus.emit(r, "adversary", "adversary", f"{len(worst)} counterexamples retained", worst=data)
+        return {"adversary": data, "evidence_ids": ids}
 
-    # ---------- étape 7 : gate conditionnel ----------
+    def evidence(state):
+        return {k: state.get(k) for k in ("validation_checks", "validation_issues", "verification", "adversary")}
+
     def gate_node(state: RunState):
-        r = rid(state)
-        reasons = gate_reasons(state["requirements"], state.get("validation_issues", []), state.get("verification"),
-                               settings.hitl_min_asil, state.get("policy") or settings.hitl_policy, state.get("rejected_once", False))
-        if reasons:
-            bus.emit(r, "gate", "gate", f"Your review is needed ({len(reasons)} reason(s))", reasons=reasons)
-            return {"gate_reasons": reasons, "auto": False}
-        bus.emit(r, "gate", "gate", "Nothing critical: approved automatically", reasons=[])
-        return {"gate_reasons": [], "auto": True,
-                "decision": {"decision": "approve", "requirements": None, "feedback": None, "save_as_rule": False}}
+        issues, report = state["validation_issues"], state.get("verification")
+        blockers = approval_blockers(issues, report, state["profile"])
+        reasons = gate_reasons(state["requirements"], issues, report, settings.hitl_min_asil,
+                               state["policy"], state.get("rejected_once", False))
+        if state.get("adversary"):
+            reasons.append("Exploratory search found collisions outside the acceptance suite. Review their relevance.")
+        if state.get("reviewed_evidence") and state["reviewed_evidence"] != evidence(state):
+            reasons.append("Evidence changed during the final check. Review the new results.")
+        ids = record(state, "gate", {"blockers": blockers, "reasons": reasons})
+        bus.emit(rid(state), "gate", "gate", "Checked approval conditions", reasons=reasons, blockers=blockers)
+        return {"gate_reasons": reasons, "blockers": blockers, "evidence_ids": ids}
 
     def after_gate(state: RunState):
-        return "apply_decision" if state.get("auto") else "human_review"
+        d = state.get("decision") or {}
+        if (d.get("decision") == "approve" and d["revision"] == state["revision"]
+                and not state["blockers"] and state.get("reviewed_evidence") == evidence(state)):
+            return "commit"
+        return "human_review"
 
-    # ---------- étape 3 : human-in-the-loop ----------
     def review_node(state: RunState):
-        r = rid(state)
         payload = {"kind": "requirements_review", "requirements": state["requirements"],
-                   "issues": state.get("validation_issues", []), "reasons": state.get("gate_reasons", []),
+                   "revision": state["revision"], "gate_id": state["evidence_ids"]["gate"], "blockers": state["blockers"],
+                   "issues": state["validation_issues"], "reasons": state["gate_reasons"],
                    "verification": state.get("verification"), "adversary": state.get("adversary", [])}
-        bus.emit(r, "interrupt", "human", "Waiting for your review", **payload)
-        decision = interrupt(payload)  # ← pause : reprise via Command(resume=...)
-        bus.emit(r, "resumed", "human", f"You chose: {decision.get('decision')}")
-        return {"decision": decision, "status": "running"}
-
-    def route_decision(state: RunState):
-        return "reject_prep" if state["decision"]["decision"] == "reject" else "apply_decision"
-
-    def remember(r: str, state: RunState, d: ReviewDecision):
-        model = SystemModel(**state["model"])
-        summary = f"{model.title}: {', '.join(b.label for b in model.blocks)}"
-        who = "policy auto-approved the draft" if state.get("auto") else f"human chose '{d.decision}'"
-        memory.add("episodic", f"Diagram [{summary}] → {who}." + (f" Feedback: {d.feedback}" if d.feedback else ""),
-                   {"run_id": r, "decision": "auto" if state.get("auto") else d.decision})
-        if d.save_as_rule and d.feedback:
-            memory.add("procedural", d.feedback.strip(), {"run_id": r})
-            bus.emit(r, "memory", "memory", "Saved your feedback as a reusable rule", saved_rule=d.feedback.strip())
-
-    def reject_prep(state: RunState):
-        remember(rid(state), state, ReviewDecision.model_validate(state["decision"]))
-        return {"feedback": state["decision"].get("feedback") or "Rejected without comment.", "attempts": 0,
-                "validation_issues": [], "verify_feedback": None, "rejected_once": True}
+        d = ReviewDecision.model_validate(interrupt(payload))
+        if d.revision != state["revision"] or d.gate_id != state["evidence_ids"]["gate"]:
+            raise ValueError("Stale decision.")
+        bus.emit(rid(state), "resumed", "human", f"Reviewer chose {d.decision}")
+        return {"decision": d.model_dump(mode="json"), "status": "running"}
 
     def apply_node(state: RunState):
-        r, d = rid(state), ReviewDecision.model_validate(state["decision"])
-        reqs = d.requirements or reqs_of(state)
-        for q in reqs:
-            q.status = "edited" if d.decision == "edit" else "approved"
-        issues = validate_requirements(reqs, SystemModel(**state["model"]))
-        bus.emit(r, "judge", "judge", f"Re-checked the final version: {len(errors(issues))} error(s)", issues=[i.model_dump() for i in issues])
-        return {"requirements": [q.model_dump(mode="json") for q in reqs], "validation_issues": [i.model_dump() for i in issues]}
-
-    def after_apply(state: RunState):
-        return "human_review" if errors([Issue(**i) for i in state["validation_issues"]]) else "reverify"
-
-    def reverify_node(state: RunState):  # la version finale (éditée ou non) est re-simulée et tracée
-        r = rid(state)
-        rep = verify(reqs_of(state), SystemModel(**state["model"]))
-        bus.emit(r, "verification", "verifier", "Final version simulated: " + ("all scenarios pass" if rep.all_passed else "some scenarios fail"),
-                 report=rep.model_dump(mode="json"))
-        return {"verification": rep.model_dump(mode="json")}
+        d = ReviewDecision.model_validate(state["decision"])
+        if d.decision == "approve":
+            return {"reviewed_evidence": evidence(state), "evidence_ids": {}}
+        if d.decision == "edit":
+            return new_revision(state, d.requirements, "edited", {"reviewer": d.reviewer, "feedback": d.feedback})
+        return {"feedback": d.feedback or "Rejected without comment.", "attempts": 0,
+                "validation_issues": [], "verify_feedback": None, "rejected_once": True}
 
     def commit_node(state: RunState):
-        r, d = rid(state), ReviewDecision.model_validate(state["decision"])
         reqs = reqs_of(state)
-        remember(r, state, d)
-        trace = [TraceLink(source_id=q.id, target_id=bid, relation="satisfies").model_dump() for q in reqs for bid in q.block_ids]
-        bus.emit(r, "run_completed", "system", f"{len(reqs)} requirements approved, {len(trace)} trace links")
-        return {"trace": trace, "status": "completed"}
+        for q in reqs:
+            q.status = "approved"
+        trace = [TraceLink(source_id=bid, target_id=q.id, relation="satisfies", requirement_uid=q.uid,
+                           version=q.version).model_dump() for q in reqs for bid in q.block_ids]
+        return {"requirements": [q.model_dump(mode="json") for q in reqs], "trace": trace, "status": "completed"}
 
     g = StateGraph(RunState)
     for name, fn in [("parse", parse_node), ("check_model", check_node), ("retrieve_memory", memory_node),
                      ("draft_requirements", draft_node), ("validate", validate_node), ("verify", verify_node),
                      ("adversary", adversary_node), ("gate", gate_node), ("human_review", review_node),
-                     ("reject_prep", reject_prep), ("apply_decision", apply_node), ("reverify", reverify_node),
-                     ("commit", commit_node)]:
+                     ("apply_decision", apply_node), ("commit", commit_node)]:
         g.add_node(name, fn)
     g.add_edge(START, "parse")
     g.add_edge("parse", "check_model")
     g.add_conditional_edges("check_model", after_check, ["retrieve_memory", END])
     g.add_edge("retrieve_memory", "draft_requirements")
     g.add_edge("draft_requirements", "validate")
-    g.add_conditional_edges("validate", after_validate, ["draft_requirements", "verify"])
-    g.add_conditional_edges("verify", after_verify, ["draft_requirements", "adversary"])
+    g.add_conditional_edges("validate", after_validate, ["draft_requirements", "verify", "gate"])
+    g.add_conditional_edges("verify", after_verify, ["draft_requirements", "adversary", "gate"])
     g.add_edge("adversary", "gate")
-    g.add_conditional_edges("gate", after_gate, ["apply_decision", "human_review"])
-    g.add_conditional_edges("human_review", route_decision, ["reject_prep", "apply_decision"])
-    g.add_edge("reject_prep", "draft_requirements")
-    g.add_conditional_edges("apply_decision", after_apply, ["human_review", "reverify"])
-    g.add_edge("reverify", "commit")
+    g.add_conditional_edges("gate", after_gate, ["commit", "human_review"])
+    g.add_edge("human_review", "apply_decision")
+    g.add_conditional_edges("apply_decision", lambda state: "retrieve_memory" if state["decision"]["decision"] == "reject"
+                            else "validate", ["retrieve_memory", "validate"])
     g.add_edge("commit", END)
     return g.compile(checkpointer=checkpointer)

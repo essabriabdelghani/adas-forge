@@ -4,6 +4,7 @@ import { DiagramPage } from './components/DiagramPanel'
 import { ExportPanel } from './components/ExportPanel'
 import { MemoryPanel } from './components/MemoryPanel'
 import { currentStage } from './components/Pipeline'
+import { RevisionHistory } from './components/RevisionHistory'
 import { TraceView } from './components/TraceView'
 import { EmptyState } from './components/layout/EmptyState'
 import { PageHeader } from './components/layout/PageHeader'
@@ -31,7 +32,7 @@ const PAGES: Record<Exclude<View, 'overview'>, PageInfo> = {
   },
   agents: {
     eyebrow: 'Step 2 · Orchestration', icon: 'sparkles', title: 'Agents at work',
-    subtitle: <>Eight stages from reading the diagram to your decision, orchestrated by <Term k="LangGraph" />. Only the violet one is generative; the blue ones check it.</>,
+    subtitle: <>Eight stages from reading the diagram to your decision, orchestrated by <Term k="LangGraph" />. The parser and writer may use AI. Code evaluates the results.</>,
     guide: ['The graph lights up live: cyan = working, green = done, amber = waiting for you.', 'Curved arrows are feedback loops: a failed check sends the draft back to the Writer (×n shows retries).', 'The conversation below is the raw event stream, one avatar per agent.'],
   },
   review: {
@@ -42,16 +43,16 @@ const PAGES: Record<Exclude<View, 'overview'>, PageInfo> = {
   verify: {
     eyebrow: 'Step 4 · Physics', icon: 'gauge', title: 'Simulation and risk',
     subtitle: 'Requirements are only worth something if the physics agrees. Check them, drive scenarios yourself, and find the breaking points.',
-    guide: ['Verification: the weakest car your requirements allow, driven through the scenario suite.', 'Simulator: move the sliders and watch the car brake — or not.', 'Risk map: every speed × gap combination; click a cell to replay it.'],
+    guide: ['Verification: scenario outcomes and measured requirement tests.', 'Simulator: move the sliders and watch the car brake — or not.', 'Risk map: every speed × gap combination; click a cell to replay it.'],
   },
   video: {
     eyebrow: 'Step 5 · Real world', icon: 'film', title: 'Video replay',
     subtitle: <>Run the <Term k="AEB" /> logic on real dashcam footage: the system finds the vehicle ahead, estimates the <Term k="TTC">time-to-collision</Term> and shows when it would have braked.</>,
-    guide: ['Get a clip filmed through the windscreen with a car ahead.', 'Set your speed; the AEB parameters come from your verified requirements.', 'Play the replay: boxes, distance and TTC are drawn on the video, synchronised with the charts.'],
+    guide: ['Get a clip filmed through the windscreen with a car ahead.', 'Set your speed; the AEB parameters come from the current revision.', 'Play the replay: boxes, distance and TTC are drawn on the video, synchronised with the charts.'],
   },
   trace: {
     eyebrow: 'Step 6 · Traceability', icon: 'link', title: 'Traceability',
-    subtitle: 'Follow any requirement from the scenario that verifies it to the block that satisfies it. Hover a box to highlight its chain.',
+    subtitle: 'Inspect revision history, executed tests and the blocks allocated to each requirement.',
   },
   export: {
     eyebrow: 'Step 7 · Hand-off', icon: 'download', title: 'Exports',
@@ -84,24 +85,25 @@ export default function App() {
   // Navigation guidée : on suit le run, sans jamais retirer l'utilisateur d'une page qu'il consulte déjà pour rien.
   useEffect(() => {
     const was = prev.current
+    prev.current = run.status
+    if (run.browsing) return
     if (run.status === 'running' && was === null) setView('agents')
     if (run.status === 'invalid_model' && was !== 'invalid_model') setView('agents')
     if (run.status === 'waiting_review' && was !== 'waiting_review') setView('review')
     if (run.status === 'completed' && was !== 'completed') setView('review')
-    prev.current = run.status
-  }, [run.status])
+  }, [run.status, run.browsing])
   useEffect(() => { window.scrollTo({ top: 0 }) }, [view])
   // Feedback only: a toast when the run changes state (the navigation above is untouched).
   const told = useRef(run.status)
   useEffect(() => {
     const was = told.current; told.current = run.status
-    if (run.status === was) return
+    if (run.browsing || run.status === was) return
     if (run.status === 'running' && (was === null || was === 'waiting_review')) toast(was === null ? 'Run started' : 'Decision sent', { sub: 'The agents are working. Follow them live on the Agents page.' })
     if (run.status === 'waiting_review') toast('Your decision is needed', { sub: 'The human gate paused the run.', tone: 'signal' })
     if (run.status === 'completed') toast('Requirements approved', { sub: 'Traceability and exports are ready.', tone: 'pass' })
-    if (run.status === 'invalid_model') toast('The diagram needs fixes', { sub: 'The judge stopped the run before any AI call.', tone: 'fail' })
+    if (run.status === 'invalid_model') toast('The diagram needs fixes', { sub: 'The structure check stopped drafting.', tone: 'fail' })
     if (run.status === 'failed') toast('The run failed', { tone: 'fail' })
-  }, [run.status])
+  }, [run.status, run.browsing])
 
   const snap = run.snap, status = run.status
   const hasReqs = (snap?.requirements.length ?? 0) > 0
@@ -124,7 +126,7 @@ export default function App() {
     diagram: run.runId ? 'done' : 'idle',
     agents: status === 'running' ? 'active' : status === 'invalid_model' || status === 'failed' ? 'error' : status ? 'done' : 'idle',
     review: status === 'waiting_review' ? 'attention' : status === 'completed' ? 'done' : 'idle',
-    verify: snap?.verification ? (snap.verification.all_passed ? 'done' : 'error') : 'idle',
+    verify: snap?.blockers.length ? 'error' : snap?.verification ? 'done' : 'idle',
     video: 'idle',
     trace: status === 'completed' ? 'done' : 'idle',
     export: status === 'completed' ? 'done' : 'idle',
@@ -156,10 +158,10 @@ export default function App() {
           <div className={`sticky top-0 z-30 -mx-4 mb-5 flex min-h-[50px] flex-wrap items-center gap-2 border-b border-rule/60 bg-paper/80 px-4 py-2 text-sm backdrop-blur-md -mt-4 sm:-mx-6 sm:-mt-6 sm:px-6 xl:-mx-9 xl:-mt-9 xl:px-9 ${!run.runId && view === 'overview' ? 'hidden' : ''}`}>
             {run.runId ? (
               <>
-                <span className="chip !px-2 !py-1 font-mono">run {run.runId}</span>
+                <span className="chip !px-2 !py-1 font-mono">run {run.runId.slice(0, 8)} · r{snap?.revision ?? 0}</span>
                 {st && <span className={`pill border ${st.cls}`}><span className={`h-1.5 w-1.5 rounded-full ${st.dot} ${status === 'running' ? 'motion-safe:animate-pulse' : ''}`} />{st.text}</span>}
                 {now && <span className="hidden min-w-0 truncate text-graphite sm:inline"><span className="font-semibold" style={{ color: ROLE[now.agent.role].color }}>{now.agent.label}</span> · {now.message}</span>}
-                {snap?.policy && <span className="ml-auto hidden text-xs text-graphite md:inline">Review mode: {snap.policy === 'always' ? 'always ask me' : 'only when critical'}</span>}
+                {snap?.policy && <span className="ml-auto hidden text-xs text-graphite md:inline">Review mode: human approval required</span>}
               </>
             ) : view !== 'overview' && (
               <span className="flex items-center gap-2 text-graphite"><span className="h-1.5 w-1.5 rounded-full bg-rule" />No run yet — <button className="font-semibold text-trace underline-offset-2 hover:underline" onClick={launchDemo}>run the AEB demo</button> or start from a diagram.</span>
@@ -183,10 +185,11 @@ export default function App() {
           {view === 'review' && <ReviewPage run={run} go={setView} />}
           {view === 'verify' && <VerifyPage run={run} scenario={scenario} setScenario={setScenario} />}
           {view === 'video' && <VideoPage run={run} />}
+          {view === 'trace' && <RevisionHistory run={run} />}
           {view === 'trace' && (hasReqs
             ? <TraceView snap={snap} />
             : <EmptyState icon="link" title="Nothing to trace yet" text="Requirements, the scenarios that verify them and the blocks that satisfy them are linked here once a run has produced a draft." />)}
-          {view === 'export' && <ExportPanel runId={hasReqs ? run.runId : null} version={`${status}-${snap?.requirements.map((r) => r.text).join('').length}`} />}
+          {view === 'export' && <ExportPanel runId={status === 'completed' ? run.runId : null} version={`${status}-${snap?.requirements.map((r) => r.text).join('').length}`} />}
           {view === 'memory' && <MemoryPanel refreshKey={status} />}
           </div>
 

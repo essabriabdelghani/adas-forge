@@ -142,9 +142,9 @@ export function DiagramPage({ source, setSource, policy, setPolicy, onRun, busy 
 
       <div className="sticky bottom-4 z-10 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-rule/80 bg-white/95 px-4 py-3 shadow-lift backdrop-blur sm:px-5 sm:py-3.5">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="text-sm font-semibold">When should the agents ask you?</span>
+          <span className="text-sm font-semibold">Human approval is required.</span>
           <div role="radiogroup" aria-label="Review mode" className="flex rounded-lg border border-rule bg-white p-0.5">
-            {([['conditional', 'Only when critical', 'ASIL C/D, warnings or failures'], ['always', 'Always ask me', 'Pause on every run']] as const).map(([v, label, hint]) => (
+            {([['conditional', 'Guided review', 'Highlight review reasons'], ['always', 'Always review', 'Explicit review policy']] as const).map(([v, label, hint]) => (
               <button key={v} type="button" role="radio" aria-checked={policy === v} onClick={() => setPolicy(v)}
                 className={`rounded-md px-3 py-1 text-left ${policy === v ? 'bg-ink text-white' : 'text-graphite hover:bg-mist'}`}>
                 <span className="block text-sm font-semibold">{label}</span><span className={`block text-[11px] ${policy === v ? 'text-white/70' : ''}`}>{hint}</span>

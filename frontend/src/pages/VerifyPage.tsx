@@ -34,7 +34,7 @@ export function VerifyPage({ run, scenario, setScenario }: { run: Run; scenario:
       </div>
       {tab === 'check' && (ver
         ? <Card title={ver.all_passed ? 'All scenarios pass' : 'Some scenarios fail'} icon="gauge"><VerificationPanel v={ver} /></Card>
-        : <EmptyState icon="gauge" title="No verification yet" text="Once the agents have drafted requirements, the simulator checks the weakest system they allow. Meanwhile, try the simulator or the risk map." action={<button className="btn-quiet" onClick={() => setTab('sim')}>Open the simulator</button>} />)}
+        : <EmptyState icon="gauge" title="No verification yet" text="Only valid AEB revisions enter the scenario suite. See Review for blockers." action={<button className="btn-quiet" onClick={() => setTab('sim')}>Open the simulator</button>} />)}
       {tab === 'sim' && <Card title="Drive any scenario" icon="car" actions={<button className="btn-quiet !py-1" onClick={() => setScenario(DEFAULT_SCENARIO)}><Icon name="replay" /> Reset</button>}><SimulationPanel scenario={scenario} setScenario={setScenario} verified={ver?.params} /></Card>}
       {tab === 'risk' && (
         <Card title="Where does the system fail?" icon="target">

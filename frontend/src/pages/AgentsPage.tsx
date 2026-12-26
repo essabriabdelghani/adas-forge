@@ -45,7 +45,7 @@ export function AgentsPage({ run, go }: { run: Run; go: (v: View) => void }) {
       {run.status === 'invalid_model' && (
         <div className="rounded-xl border-2 border-fail bg-white p-5 shadow-card">
           <h2 className="mb-1 flex items-center gap-2 font-display text-lg font-bold text-fail"><Icon name="scale" /> The judge stopped the run</h2>
-          <p className="mb-3 text-sm text-graphite">No AI agent was started: deterministic checks refuse a diagram that cannot describe a working function. That saves an LLM call and a misleading draft.</p>
+          <p className="mb-3 text-sm text-graphite">The model failed structural validation. No requirements were drafted.</p>
           <Issues issues={snap?.model_issues ?? []} />
           <button className="btn-primary mt-4" onClick={() => go('diagram')}><Icon name="back" /> Fix the diagram</button>
         </div>

@@ -18,7 +18,7 @@ from app.judge.adversary import risk_map
 from app.judge.aeb_sim import SUITE, run_suite, simulate
 from app.judge.mermaid_parser import parse_mermaid
 from app.judge.model_checker import check_model
-from app.services import RunConflict, RunNotFound
+from app.engineering import RunConflict, RunNotFound
 from app.vision.schemas import VideoParams
 from app.vision.service import ALLOWED, VideoNotFound
 
@@ -72,6 +72,19 @@ def start_run(body: StartRun):
     return {"run_id": c().runs.start(body.source, body.title, body.policy)}
 
 
+@router.get("/runs")
+def recent_runs():
+    return c().runs.history.list_runs()
+
+
+@router.get("/runs/{run_id}/history")
+def run_history(run_id: str):
+    try:
+        return c().runs.history.history(run_id)
+    except RunNotFound:
+        raise HTTPException(404, "Unknown run")
+
+
 @router.get("/runs/{run_id}")
 def get_run(run_id: str):
     try:
@@ -88,6 +101,8 @@ def review(run_id: str, body: ReviewDecision):
         raise HTTPException(404, "Unknown run")
     except RunConflict as e:
         raise HTTPException(409, str(e))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
     return {"ok": True}
 
 
@@ -150,29 +165,31 @@ def _export_inputs(run_id: str):
         snap = c().runs.snapshot(run_id)
     except RunNotFound:
         raise HTTPException(404, "Unknown run")
-    if not snap.get("model") or not snap.get("requirements"):
-        raise HTTPException(409, "No requirements to export yet.")
+    if snap["status"] != "completed" or not snap.get("approval"):
+        raise HTTPException(409, "Only a human-approved revision can be exported.")
     ver = snap.get("verification")
     return (SystemModel(**snap["model"]), [Requirement(**q) for q in snap["requirements"]],
-            VerificationReport(**ver) if ver else None)
+            VerificationReport(**ver) if ver else None, snap["revision"])
 
 
 @router.get("/runs/{run_id}/export/sysml", response_class=PlainTextResponse)
 def export_sysml(run_id: str):
-    model, reqs, _ = _export_inputs(run_id)
-    return to_sysml_v2(model, reqs)
+    model, reqs, _, revision = _export_inputs(run_id)
+    return to_sysml_v2(model, reqs) + f"// ADAS-Forge run {run_id} revision {revision}\n"
 
 
 @router.get("/runs/{run_id}/export/trace", response_class=PlainTextResponse)
 def export_trace(run_id: str):
-    model, reqs, ver = _export_inputs(run_id)
-    return to_requirement_diagram(model, reqs, ver)
+    model, reqs, ver, revision = _export_inputs(run_id)
+    return to_requirement_diagram(model, reqs, ver) + f"%% ADAS-Forge run {run_id} revision {revision}\n"
 
 
 # ---------- Simulation par vidéo ----------
 @router.post("/video")
 async def upload_video(file: UploadFile = File(...), ego_speed_kph: float = Form(50), fov_deg: float = Form(90),
-                       closing_offset_kph: float = Form(0), lane_mode: str = Form("ego"), quality: str = Form("fast"), ttc_threshold_s: float = Form(1.6), sensor_latency_s: float = Form(0.1),
+                       closing_offset_kph: float = Form(0), lane_mode: str = Form("ego"), quality: str = Form("fast"),
+                       detector: str = Form(""), confirm_frames: int = Form(3),
+                       ttc_threshold_s: float = Form(1.6), sensor_latency_s: float = Form(0.1),
                        actuation_delay_s: float = Form(0.15), brake_decel_mps2: float = Form(8.0)):
     import pathlib
 
@@ -183,7 +200,9 @@ async def upload_video(file: UploadFile = File(...), ego_speed_kph: float = Form
     if ext not in ALLOWED:
         raise HTTPException(415, f"Unsupported file type {ext or '(none)'}. Use an MP4 (H.264) file.")
     try:
-        params = VideoParams(ego_speed_kph=ego_speed_kph, fov_deg=fov_deg, closing_offset_kph=closing_offset_kph, lane_mode=lane_mode, quality=quality, ttc_threshold_s=ttc_threshold_s,
+        params = VideoParams(ego_speed_kph=ego_speed_kph, fov_deg=fov_deg, closing_offset_kph=closing_offset_kph,
+                             lane_mode=lane_mode, quality=quality, detector=detector or None,
+                             confirm_frames=confirm_frames, ttc_threshold_s=ttc_threshold_s,
                              sensor_latency_s=sensor_latency_s, actuation_delay_s=actuation_delay_s, brake_decel_mps2=brake_decel_mps2)
     except ValidationError as e:
         raise HTTPException(422, e.errors()[0]["msg"])
@@ -218,3 +237,19 @@ def video_file(video_id: str):
     except VideoNotFound:
         raise HTTPException(404, "Unknown video")
     return FileResponse(path, media_type=mimetypes.guess_type(path.name)[0] or "video/mp4")
+
+
+@router.get("/detectors")
+def detectors():
+    """Modèles disponibles + résultats du dernier banc d'essai (scripts/benchmark_detectors.py)."""
+    import pathlib
+
+    from app.vision.registry import DETECTORS
+
+    f = pathlib.Path(__file__).resolve().parent.parent / "vision" / "benchmark_results.json"
+    bench = json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
+    measured = {r["name"]: r for r in bench["results"]} if bench else {}
+    models = [{"name": n, "label": m["label"], "size_mb": m["size_mb"], "map_coco": m["map_coco"],
+               "ms_per_image": measured.get(n, {}).get("ms_per_image"), "map50": measured.get(n, {}).get("map50"),
+               "recall": measured.get(n, {}).get("recall"), "precision": measured.get(n, {}).get("precision")} for n, m in DETECTORS.items()]
+    return {"models": models, "benchmark": bench["meta"] if bench else None}

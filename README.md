@@ -1,11 +1,13 @@
 # ADAS-Forge
 ![Démo AEB](docs/aeb-cars.svg)
 
-**From a block diagram to verified, traceable requirements for an ADAS function, with agents that remember and a human who stays in control.**
+**Generate versioned ADAS requirements, inspect the executed checks and record a human decision.**
+
+See [Engineering history and verification](docs/engineering-history.md) for the review API, evidence scope, SQLite storage and recovery limits.
 
 Draw (or paste) a Mermaid block diagram of an automotive function such as AEB. A LangGraph pipeline parses it, drafts requirements with an LLM, has a **deterministic judge** check them, then **pauses for your review**. Your edits, rejections and comments are stored in long-term memory and shape the next runs. An AEB simulator lets you check the physics behind a requirement.
 
-This repository contains **steps 0 to 8** of the plan. Everything runs offline with a built-in mock LLM, so you can try it without an API key.
+The built-in mock supports offline workflow tests. Live providers and uncached video detectors require separate setup.
 
 ## Quick start
 ![Démo AEB](docs/architecture.md)
@@ -15,18 +17,18 @@ This repository contains **steps 0 to 8** of the plan. Everything runs offline w
 # Backend (Python 3.11+)
 cd backend && python -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
-python -m pytest -q                      # 14 tests, no network needed
+python -m pytest -q                      # offline tests using temporary storage
 python -m uvicorn app.main:app --reload  # http://localhost:8000/docs
 
 # Frontend (Node 20+), in another terminal
 cd frontend && npm install && npm run dev   # http://localhost:5173
 ```
 
-Or everything at once: `docker compose up --build` then open http://localhost:8080.
+Or everything at once: `docker compose up --build` then open http://localhost:8081.
 
 ### Use a real (free) LLM
 
-Copy `.env.example` to `backend/.env` and set one key. `LLM_PROVIDER=auto` switches from the mock to the real model as soon as a key is present.
+Create a local `backend/.env` and set the provider key and model. `LLM_PROVIDER=auto` switches from the mock to the real model as soon as a key is present.
 
 | Option | Setup |
 |---|---|
@@ -40,8 +42,8 @@ All calls go through [LiteLLM](https://docs.litellm.ai), so changing provider ne
 ## Try this 3-minute demo
 
 1. Open the app, keep the **AEB radar + camera fusion** example, click **Generate requirements**. Watch the pipeline: parser, judge, memory, requirements agent, judge again.
-2. The run stops at **Your turn**. Write *"Missing a requirement about false activation of the AEB controller"*, tick *Remember this comment as a rule*, click **Send back to the agent**. The agent redraws with a new requirement.
-3. Approve. You get requirements linked to the blocks that satisfy them. Export them as JSON.
+2. The run pauses for review. Enter a reviewer name. Write *"Missing a requirement about false activation of the AEB controller"*, tick *Remember this comment as a rule*, click **Send back to the agent**. The agent redraws with a new requirement.
+3. Review the scenario results and individual tests. Save any edits, wait for the new checks, then enter your name and approve the exact revision. Download the full evidence from Traceability.
 4. Generate again: the rule is recalled from long-term memory (see *Long-term memory* tab) and the false-activation requirement appears **without any comment**.
 5. Pick **Incomplete model (judge demo)**: the judge refuses to start the agents and lists the structural errors.
 6. Open **AEB simulation**, raise the ego speed, and click **Run the scenario suite**: the 80 km/h case fails, which is exactly the kind of limit a requirement review should surface.
@@ -58,9 +60,9 @@ Open **Video replay**, drop an MP4 filmed from a car with a vehicle ahead, and a
 | 1 Data contracts | Pydantic models shared everywhere | `backend/app/domain/models.py`, `frontend/src/types.ts` |
 | 2 Judge | Mermaid parser, model checker, requirement validator, AEB simulator (no LLM) | `backend/app/judge/` |
 | 3 Graph | LangGraph pipeline, critic loop, human gate, checkpoints, 3 long-term memory kinds | `backend/app/graph/`, `backend/app/agents/`, `backend/app/memory/` |
-| 5 Verification | The simulation checks the requirements: worst-case system, verdict per requirement, automatic fix suggestion | `backend/app/judge/param_extractor.py`, `verification.py` |
+| 5 Verification | AEB suite, independent brake request timing tests and TTC suggestions | `backend/app/judge/param_extractor.py`, `verification.py` |
 | 6 Adversary | Risk map, safety boundary, worst scenarios | `backend/app/judge/adversary.py`, `frontend/src/components/RiskMapPanel.tsx` |
-| 7 Conditional gate | The human is asked only when something is critical | `backend/app/graph/gate.py` |
+| 7 Human review | Every approval requires a reviewer and revision | `backend/app/graph/gate.py` |
 | 8 Exports | SysML v2 text and Mermaid requirement diagram | `backend/app/export/` |
 | 9 Video replay | Real footage: vehicle detection, distance and time-to-collision, AEB overlay, what-if | `backend/app/vision/`, `frontend/src/pages/VideoPage.tsx` |
 | 4 Frontend | React + Tailwind workbench: diagram canvas, live agent timeline, review card, simulation, memory | `frontend/src/` |
@@ -71,7 +73,7 @@ Architecture diagrams (context, state machine, HITL sequence, memory, data model
 
 - **The LLM never judges itself.** Validators and the simulator are plain code. When the judge finds errors, the agent is re-run with those errors (up to 3 attempts), and a human edit is re-checked too.
 - **The human gate is a real pause**, not a polling loop: LangGraph `interrupt()` plus a checkpointer. State survives a server restart with the SQLite backend.
-- **Three kinds of long-term memory**: semantic (standards notes in `backend/knowledge/`), episodic (your past decisions), procedural (rules you chose to keep). Rules rank first in retrieval. The storage sits behind a small `MemoryStore` interface so SQLite can be swapped for pgvector or Qdrant.
+- **Three kinds of long-term memory**: semantic (standards notes in `backend/knowledge/`), episodic (your past decisions), procedural (rules you chose to keep). Relevant rules receive a ranking bonus. The storage sits behind a small `MemoryStore` interface so SQLite can be swapped for pgvector or Qdrant.
 - **Offline by default.** The mock LLM and hash embeddings make tests and demos deterministic. Embeddings are re-indexed lazily if you switch embedding provider.
 - **Live view of the agents** through Server-Sent Events (`GET /api/runs/{id}/events`).
 
@@ -89,4 +91,4 @@ Architecture diagrams (context, state machine, HITL sequence, memory, data model
 
 ## API at a glance
 
-`POST /api/runs` · `GET /api/runs/{id}` · `GET /api/runs/{id}/events` (SSE) · `POST /api/runs/{id}/review` · `POST /api/diagram/parse` · `POST /api/simulate` · `GET /api/simulate/suite` · `POST /api/adversary` · `GET /api/runs/{id}/export/sysml` · `GET /api/runs/{id}/export/trace` · `GET/POST/DELETE /api/memory` · `GET /api/health`. Interactive docs at `/docs`.
+`GET/POST /api/runs` · `GET /api/runs/{id}/history` · `GET /api/runs/{id}` · `GET /api/runs/{id}/events` (SSE) · `POST /api/runs/{id}/review` · `POST /api/diagram/parse` · `POST /api/simulate` · `GET /api/simulate/suite` · `POST /api/adversary` · `GET /api/runs/{id}/export/sysml` · `GET /api/runs/{id}/export/trace` · `GET/POST/DELETE /api/memory` · `GET /api/health`. Interactive docs at `/docs`.

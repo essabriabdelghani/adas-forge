@@ -17,7 +17,7 @@ export function ReviewPage({ run, go }: { run: Run; go: (v: View) => void }) {
   if (!run.runId) return <EmptyState icon="user" title="Nothing to review yet" text="Generate requirements first. The agents will pause here when they need your decision." action={<button className="btn-primary" onClick={() => go('diagram')}>Go to the diagram <Icon name="arrow" /></button>} />
 
   if (pending) {
-    return <ReviewWorkspace key={pending.requirements.map((r) => r.text).join('|') + pending.issues.length} model={snap?.model} requirements={pending.requirements}
+    return <ReviewWorkspace key={pending.gate_id} gateId={pending.gate_id} revision={pending.revision} blockers={pending.blockers} model={snap?.model} requirements={pending.requirements}
       issues={pending.issues} reasons={pending.reasons ?? []} verdicts={pending.verification?.verdicts ?? []} adversary={pending.adversary ?? []} onDecide={run.review} />
   }
   if (run.status === 'completed' && snap) {
@@ -31,9 +31,9 @@ export function ReviewPage({ run, go }: { run: Run; go: (v: View) => void }) {
             <Icon name="check" className="relative h-7 w-7" strokeWidth={2.6} />
           </span>
           <div className="min-w-0 flex-1">
-            <p className="eyebrow text-[#3DD6A0]">{snap.auto ? 'Approved by the gate' : 'Approved by you'}</p>
-            <p className="font-display text-2xl font-bold text-white">{snap.requirements.length} requirements are verified and traced.</p>
-            <p className="text-sm text-cockpit-text">{snap.auto ? 'Nothing was critical, the judge found no problem and the simulation passes — so the gate did not need you.' : 'Your decision is saved in long-term memory, and every requirement is linked to its blocks and scenarios.'}</p>
+            <p className="eyebrow text-[#3DD6A0]">Revision {snap.revision} approved by {snap.approval?.reviewer}</p>
+            <p className="font-display text-2xl font-bold text-white">{snap.requirements.length} requirements accepted.</p>
+            <p className="text-sm text-cockpit-text">{ver?.verdicts.filter((v) => v.status === 'verified').length ?? 0} passed individual model tests. {ver?.verdicts.filter((v) => v.status === 'not_simulable').length ?? 0} remain untested.</p>
           </div>
         </div>
         <div className="grid gap-3 sm:grid-cols-4">

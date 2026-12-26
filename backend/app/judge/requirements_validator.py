@@ -1,7 +1,8 @@
-"""Étape 2 — Validation déterministe des exigences produites par un agent (ou éditées par l'humain)."""
+"""Deterministic writing and allocation checks. Record only rules that actually ran."""
 from __future__ import annotations
 
 import re
+from collections import Counter
 
 from app.domain.models import BlockKind, Issue, Requirement, SystemModel
 
@@ -9,35 +10,38 @@ _VAGUE = ("fast", "quickly", "appropriate", "adequate", "as soon as possible", "
 _COVERED_KINDS = (BlockKind.sensor, BlockKind.controller, BlockKind.actuator)
 
 
-def validate_requirements(reqs: list[Requirement], model: SystemModel) -> list[Issue]:
+def validate_requirements(reqs: list[Requirement], model: SystemModel, *, checks: list[dict] | None = None) -> list[Issue]:
     issues: list[Issue] = []
+
+    def check(code: str, ok: bool, message: str, req: Requirement | None = None,
+              block: str | None = None, severity: str = "error"):
+        if checks is not None:
+            checks.append({"rule": code, "passed": ok, "severity": severity, "block_id": block,
+                           "requirement_uid": req.uid if req else None, "version": req.version if req else None})
+        if not ok:
+            issues.append(Issue(code=code, severity=severity, message=message,
+                                ref_ids=([req.id] if req else []) + ([block] if block else [])))
+
+    check("R000", bool(reqs), "No requirement was produced.")
     if not reqs:
-        return [Issue(code="R000", message="No requirement was produced.")]
-    seen: set[str] = set()
+        return issues
+    counts = Counter(r.id for r in reqs)
     covered: set[str] = set()
     for r in reqs:
-        if not re.fullmatch(r"REQ-\d{3}", r.id):
-            issues.append(Issue(code="R001", message=f"`{r.id}`: id must look like REQ-001.", ref_ids=[r.id]))
-        if r.id in seen:
-            issues.append(Issue(code="R002", message=f"Duplicate id `{r.id}`.", ref_ids=[r.id]))
-        seen.add(r.id)
+        check("R001", bool(re.fullmatch(r"REQ-\d{3}", r.id)), f"{r.id}: id must look like REQ-001.", r)
+        check("R002", counts[r.id] == 1, f"Duplicate id {r.id}.", r)
         text = r.text.lower()
-        if not re.search(r"\bshall\b", text):
-            issues.append(Issue(code="R003", message=f"{r.id}: use a normative `shall`.", ref_ids=[r.id]))
-        if not r.block_ids:
-            issues.append(Issue(code="R005", message=f"{r.id}: link it to at least one block.", ref_ids=[r.id]))
+        check("R003", len(re.findall(r"\bshall\b", text)) == 1, f"{r.id}: use exactly one normative shall.", r)
+        check("R005", bool(r.block_ids), f"{r.id}: link it to at least one block.", r)
         for bid in r.block_ids:
-            if not model.block(bid):
-                issues.append(Issue(code="R004", message=f"{r.id}: unknown block `{bid}`.", ref_ids=[r.id, bid]))
+            check("R004", model.block(bid) is not None, f"{r.id}: unknown block {bid}.", r, bid)
         covered.update(r.block_ids)
-        if not re.search(r"\d", r.text):
-            issues.append(Issue(code="R007", severity="warning", message=f"{r.id}: no measurable value (number + unit).", ref_ids=[r.id]))
-        for w in _VAGUE:
-            if re.search(rf"\b{re.escape(w)}\b", text):
-                issues.append(Issue(code="R009", severity="warning", message=f"{r.id}: vague word `{w}`.", ref_ids=[r.id]))
+        check("R007", bool(re.search(r"\d", text)), f"{r.id}: no numeric value.", r, severity="warning")
+        vague = [w for w in _VAGUE if re.search(rf"\b{re.escape(w)}\b", text)]
+        check("R009", not vague, f"{r.id}: vague wording {', '.join(vague)}.", r, severity="warning")
     for b in model.blocks:
-        if b.kind in _COVERED_KINDS and b.id not in covered:
-            issues.append(Issue(code="R008", message=f"Block `{b.label}` has no requirement.", ref_ids=[b.id]))
+        if b.kind in _COVERED_KINDS:
+            check("R008", b.id in covered, f"Block {b.label} has no requirement.", block=b.id)
     return issues
 
 

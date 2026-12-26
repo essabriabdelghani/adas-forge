@@ -32,11 +32,14 @@ class LLMClient:
         return "mock (offline)" if self.provider == "mock" else self.s.llm_model
 
     def complete_json(self, task: str, system: str, prompt: str, context: dict | None = None) -> dict:
-        """Retourne toujours un dict JSON. `context` n'est utilisé que par le provider mock."""
+        """Return JSON and, when a context is supplied, record the provider that answered."""
         if self.provider == "mock":
             from app.llm.mock import mock_response
 
-            return mock_response(task, context or {})
+            result = mock_response(task, context or {})
+            if context is not None:
+                context["generation"] = {"provider": "mock", "model": "mock", "task": task}
+            return result
         import litellm
 
         litellm.drop_params = True
@@ -49,7 +52,12 @@ class LLMClient:
                         response_format={"type": "json_object"},
                         messages=[{"role": "system", "content": system + "\nReply with a single JSON object only."},
                                   {"role": "user", "content": prompt}])
-                    return extract_json(resp.choices[0].message.content)
+                    result = extract_json(resp.choices[0].message.content)
+                    if context is not None:
+                        context["generation"] = {"provider": "litellm", "model": model, "task": task,
+                                                 "response_model": getattr(resp, "model", None),
+                                                 "temperature": self.s.llm_temperature}
+                    return result
                 except Exception as exc:  # quota, JSON invalide, réseau… → retry puis modèle de secours
                     last = exc
         raise LLMError(f"All models failed: {last}")

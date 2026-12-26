@@ -6,7 +6,7 @@ import { Icon, type IconName } from './ui/Icon'
 
 type Kind = 'sysml' | 'trace'
 const FORMATS: { k: Kind; title: string; file: string; text: string; icon: IconName; use: string }[] = [
-  { k: 'sysml', title: 'SysML v2 textual model', file: 'model.sysml', icon: 'layers', text: 'Parts, requirements and satisfy / verify relations in the SysML v2 notation.', use: 'For MBSE tools (SysML v2 pilot, Cameo, Capella bridges)' },
+  { k: 'sysml', title: 'SysML v2 textual model', file: 'model.sysml', icon: 'layers', text: 'Parts, requirements and satisfaction links in SysML v2 notation.', use: 'For MBSE tools (SysML v2 pilot, Cameo, Capella bridges)' },
   { k: 'trace', title: 'Mermaid requirement diagram', file: 'traceability.mmd', icon: 'diagram', text: 'A requirementDiagram that renders on GitHub, GitLab, VS Code and docs sites.', use: 'For docs, pull requests and reviews' },
 ]
 
@@ -28,7 +28,7 @@ export function ExportPanel({ runId, version }: { runId: string | null; version:
     a.click(); URL.revokeObjectURL(a.href)
   }
   const copy = () => { void navigator.clipboard.writeText(text[kind]).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1600) }) }
-  if (!runId) return <EmptyState icon="download" title="Nothing to export yet" text="Generate requirements first: the exports are built from the run's model, requirements and trace links." />
+  if (!runId) return <EmptyState icon="download" title="Nothing to export yet" text="Approve a checked revision to enable exports. Draft history is available on Traceability." />
   const lines = text[kind].split('\n')
   const f = FORMATS.find((x) => x.k === kind)!
 

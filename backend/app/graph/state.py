@@ -12,12 +12,19 @@ class RunState(TypedDict, total=False):
     model_issues: list[dict]
     memories: list[dict]  # souvenirs récupérés (long terme)
     requirements: list[dict]
+    revision: int
+    origin: str
+    validation_checks: list[dict]
+    evidence_ids: dict[str, int]
+    blockers: list[str]
+    reviewed_evidence: dict | None
+    profile: str
     validation_issues: list[dict]
     verification: dict | None  # VerificationReport
     verify_feedback: str | None  # consigne renvoyée à l'agent quand la simulation échoue
     adversary: list[dict]  # pires scénarios trouvés
     gate_reasons: list[str]
-    auto: bool  # approuvé automatiquement par la politique
+    auto: bool  # legacy response field, always false
     rejected_once: bool
     attempts: int
     feedback: str | None

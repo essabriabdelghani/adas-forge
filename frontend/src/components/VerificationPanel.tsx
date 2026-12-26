@@ -7,9 +7,10 @@ const LABEL: Record<string, React.ReactNode> = {
 }
 const UNIT: Record<string, string> = { ttc_threshold_s: 's', brake_decel_mps2: 'm/s²', actuation_delay_s: 's', sensor_latency_s: 's' }
 const VERDICT = {
-  verified: { label: 'Verified by simulation', cls: 'bg-passsoft text-pass border-pass/40', icon: 'check' as const },
-  failed: { label: 'Fails in simulation', cls: 'bg-failsoft text-fail border-fail/40', icon: 'x' as const },
-  not_simulable: { label: 'Not simulable — review by hand', cls: 'bg-mist text-graphite border-rule', icon: 'eye' as const },
+  verified: { label: 'Timing test passed', cls: 'bg-passsoft text-pass border-pass/40', icon: 'check' as const },
+  failed: { label: 'Timing test failed', cls: 'bg-failsoft text-fail border-fail/40', icon: 'x' as const },
+  incomplete: { label: 'Timing test incomplete', cls: 'bg-signalsoft text-ink border-signal', icon: 'eye' as const },
+  not_simulable: { label: 'Untested', cls: 'bg-mist text-graphite border-rule', icon: 'eye' as const },
 }
 
 function Donut({ ok, total }: { ok: number; total: number }) {
@@ -28,7 +29,7 @@ function Donut({ ok, total }: { ok: number; total: number }) {
 export function VerificationPanel({ v }: { v: Verification }) {
   const passed = v.outcomes.filter((o) => o.passed).length
   const reqs = [...new Set(v.links.map((l) => l.req_id))]
-  const scen = v.outcomes.filter((o) => v.links.some((l) => l.scenario_id === o.scenario_id))
+  const scen = v.outcomes
   const maxImpact = Math.max(1, ...v.outcomes.map((o) => o.impact_speed_kph))
 
   return (
@@ -36,8 +37,8 @@ export function VerificationPanel({ v }: { v: Verification }) {
       <div className="flex flex-wrap items-center gap-5 rounded-xl border border-rule/80 bg-white p-4">
         <Donut ok={passed} total={v.outcomes.length} />
         <div className="min-w-[220px] flex-1">
-          <p className={`font-display text-xl font-bold ${v.all_passed ? 'text-pass' : 'text-fail'}`}>{v.all_passed ? 'The physics agrees with your requirements' : 'The physics disagrees with your requirements'}</p>
-          <p className="mt-1 text-sm text-graphite">The verifier builds the <strong>weakest car your requirements still allow</strong> (latest braking, softest brakes, longest delays) and drives it through every scenario. If that car is safe, any compliant car is.</p>
+          <p className={`font-display text-xl font-bold ${v.all_passed ? 'text-pass' : 'text-fail'}`}>{v.all_passed ? 'No collision in the scenario suite' : 'Collision detected in the scenario suite'}</p>
+          <p className="mt-1 text-sm text-graphite">These results describe the 1D model with the parameters below. Individual requirement tests are reported separately.</p>
         </div>
         <div className="flex gap-2">
           <span className={`pill ${v.assumed.length ? 'bg-signalsoft text-[#8A5A00]' : 'bg-passsoft text-pass'}`}>{v.assumed.length ? `${v.assumed.length} value${v.assumed.length > 1 ? 's' : ''} assumed` : 'All values from your requirements'}</span>
@@ -50,7 +51,7 @@ export function VerificationPanel({ v }: { v: Verification }) {
 
       <div className="grid gap-5 lg:grid-cols-2">
         <section>
-          <h3 className="mb-1 font-display font-bold">Worst-case car simulated</h3>
+          <h3 className="mb-1 font-display font-bold">Simulated parameters</h3>
           <p className="mb-3 text-sm text-graphite">Each value comes from a requirement, or is assumed when no requirement states it.</p>
           <ul className="grid gap-2 sm:grid-cols-2">
             {Object.entries(v.params).map(([k, val]) => {
@@ -75,7 +76,7 @@ export function VerificationPanel({ v }: { v: Verification }) {
                 <span className="min-w-0 flex-1">
                   <span className="block font-medium">{o.name}</span>
                   {o.passed
-                    ? <span className="text-xs text-graphite">Safe · min TTC {o.min_ttc_s.toFixed(2)} s</span>
+                    ? <span className="text-xs text-graphite">No collision · min TTC {o.min_ttc_s.toFixed(2)} s</span>
                     : <span className="mt-1 flex items-center gap-2"><span className="h-1.5 flex-1 rounded-full bg-failsoft"><span className="block h-full rounded-full bg-fail" style={{ width: `${(o.impact_speed_kph / maxImpact) * 100}%` }} /></span><span className="readout text-xs text-fail">{o.impact_speed_kph.toFixed(0)} km/h</span></span>}
                 </span>
               </li>
@@ -87,7 +88,7 @@ export function VerificationPanel({ v }: { v: Verification }) {
       {reqs.length > 0 && scen.length > 0 && (
         <section>
           <h3 className="mb-1 font-display font-bold">Verification matrix</h3>
-          <p className="mb-3 text-sm text-graphite">Which scenario verifies which requirement — the classic systems-engineering view, generated automatically.</p>
+          <p className="mb-3 text-sm text-graphite">Each cell compares measured brake request timing with the expected time. A timely request can still lead to a collision.</p>
           <div className="overflow-x-auto rounded-xl border border-rule/80 bg-white">
             <table className="w-full text-sm">
               <thead>
@@ -104,7 +105,7 @@ export function VerificationPanel({ v }: { v: Verification }) {
                       const l = v.links.find((x) => x.req_id === r && x.scenario_id === o.scenario_id)
                       return (
                         <td key={o.scenario_id} className="px-2 py-2 text-center">
-                          {l ? <span className={`inline-grid h-6 w-6 place-items-center rounded-md ${l.passed ? 'bg-passsoft text-pass' : 'bg-failsoft text-fail'}`} title={l.passed ? 'passes' : 'fails'}><Icon name={l.passed ? 'check' : 'x'} className="h-3.5 w-3.5" /></span> : <span className="text-rule">·</span>}
+                          {l ? <span className={`inline-grid h-6 w-6 place-items-center rounded-md ${l.passed ? 'bg-passsoft text-pass' : 'bg-failsoft text-fail'}`} title={l.test + ' · expected ' + l.expected_s.toFixed(3) + ' ± ' + l.tolerance_s + ' s · measured ' + (l.observed_s ?? 'missing') + ' s'}><Icon name={l.passed ? 'check' : 'x'} className="h-3.5 w-3.5" /></span> : <span className="text-xs text-graphite">Not tested</span>}
                         </td>
                       )
                     })}
@@ -119,7 +120,7 @@ export function VerificationPanel({ v }: { v: Verification }) {
       {v.verdicts.length > 0 && (
         <section>
           <h3 className="mb-1 font-display font-bold">Verdict per requirement</h3>
-          <p className="mb-3 text-sm text-graphite">Requirements without a physical quantity cannot be simulated: they stay for your review.</p>
+          <p className="mb-3 text-sm text-graphite">A scenario input alone does not establish that a requirement passed.</p>
           <ul className="grid gap-2 md:grid-cols-2">
             {v.verdicts.map((d) => {
               const s = VERDICT[d.status]

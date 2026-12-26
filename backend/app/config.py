@@ -31,10 +31,6 @@ class Settings(BaseSettings):
     # --- Pipeline ---
     max_validation_attempts: int = 3
     # --- Simulation par vidéo (vision) ---
-    vision_model_url: str = "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.onnx"
-    vision_model_file: str = "yolox_tiny.onnx"
-    vision_model_accurate_url: str = "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_s.onnx"
-    vision_model_accurate_file: str = "yolox_s.onnx"
     vision_conf: float = 0.35
     video_max_seconds: int = 60
     video_max_mb: int = 300

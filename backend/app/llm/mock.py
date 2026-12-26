@@ -36,7 +36,7 @@ def _draft(ctx: dict) -> list[dict]:
         elif k == "controller" and "fusion" in name.lower():
             add(f"The {name} shall output a fused object list at a rate of at least 20 Hz.", b["id"], "B", "test", "Stable update rate keeps TTC estimates consistent.")
         elif k == "controller":
-            add(f"The {name} shall request emergency braking when the time-to-collision is below {ttc:.1f} s and the closing speed is positive.", b["id"], "C", "simulation", "TTC threshold validated in the AEB simulator.")
+            add(f"The {name} shall request emergency braking when the time-to-collision is below {ttc:.1f} s and the closing speed is positive.", b["id"], "C", "simulation", "Candidate TTC threshold for simulation.")
             if want_false and first_controller:
                 add(f"The {name} shall not request emergency braking when no obstacle is confirmed in the ego path for at least 3 consecutive cycles.", b["id"], "C", "simulation", "Covers false activation (learned from past reviews).")
             first_controller = False
