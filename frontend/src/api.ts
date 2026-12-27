@@ -1,12 +1,14 @@
-import type { SimulationPreview, SimulationRecord, EngineeringHistory, RunSummary, Decision, Example, Health, Issue, MemoryItem, Policy, RiskMap, Scenario, SimResult, Snapshot, SystemModel, VideoParams, VideoResult, Detectors } from './types'
+import type { ExecutionLog, SimulationPreview, SimulationRecord, EngineeringHistory, RunSummary, Decision, Example, Health, Issue, MemoryItem, Policy, RiskMap, Scenario, SimResult, Snapshot, SystemModel, VideoParams, VideoResult, Detectors } from './types'
 
 export const API = import.meta.env.VITE_API_URL ?? ''
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API}/api${path}`, { headers: { 'Content-Type': 'application/json' }, ...init })
   if (!res.ok) {
-    const detail = await res.json().catch(() => null)
-    throw new Error(detail?.detail ? JSON.stringify(detail.detail) : `${res.status} ${res.statusText}`)
+    const detail = (await res.json().catch(() => null))?.detail
+    const message = Array.isArray(detail) ? detail.map(item => item.msg).join(' · ')
+      : typeof detail === 'string' ? detail : detail?.message
+    throw new Error(message || `${res.status} ${res.statusText}`)
   }
   return res.json()
 }
@@ -18,6 +20,8 @@ export const api = {
   parse: (source: string) => call<{ model: SystemModel; issues: Issue[] }>('/diagram/parse', post({ source })),
   startRun: (source: string, title: string, policy: Policy) => call<{ run_id: string }>('/runs', post({ source, title, policy })),
   recentRuns: () => call<RunSummary[]>('/runs'),
+  executions: (id: string) => call<ExecutionLog>(`/runs/${id}/executions`),
+  recover: (id: string) => call<{run_id: string}>(`/runs/${id}/recover`, post({})),
   history: (id: string) => call<EngineeringHistory>(`/runs/${id}/history`),
   getRun: (id: string) => call<Snapshot>(`/runs/${id}`),
   review: (id: string, d: Decision) => call<{ ok: boolean }>(`/runs/${id}/review`, post(d)),

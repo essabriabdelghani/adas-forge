@@ -1,29 +1,44 @@
 """Agent Exigences : produit des exigences à partir du modèle + mémoire long terme + retours (juge / humain)."""
 from __future__ import annotations
 
+from app.agents.contracts import Drafts, validate_response
+from app.datasets import DatasetContext
+from app.reliability import guard
 from app.domain.models import Requirement, SystemModel
 from app.llm.client import LLMClient
 
 SYSTEM = """You are a senior automotive requirements engineer (ISO 26262 / SOTIF mindset).
 Write system requirements for the given block diagram.
-Rules: one normative "shall" per requirement; every requirement is measurable (number + unit);
-link it to the block ids that satisfy it; ids are REQ-001, REQ-002...; cover EVERY sensor, controller and actuator block;
-asil is one of QM,A,B,C,D; verification is one of test,simulation,analysis,inspection.
+Return one JSON object with a single key "requirements" containing a nonempty array.
+Each item has exactly the following six fields.
+- "id" is a unique string in the form REQ-001, with exactly three digits.
+- "text" is a measurable requirement with one normative "shall", a number and a unit.
+- "block_ids" is a nonempty array of distinct input block ID strings that satisfy the requirement.
+- "asil" is one of the strings QM, A, B, C or D.
+- "verification" is one of the strings test, simulation, analysis or inspection.
+- "rationale" is a nonempty string explaining the proposed requirement.
+Cover EVERY sensor, controller and actuator block across the array.
 Apply the PROCEDURAL RULES and learn from the PAST REVIEWS provided. Fix every JUDGE ERROR listed.
-If a VERIFICATION FAILED message is given, a physics simulation showed the requirements are unsafe: apply its suggestion (for example a higher braking TTC threshold).
-Return {"requirements":[{"id","text","block_ids","asil","verification","rationale"}]}."""
+If a VERIFICATION FAILED message is given, apply the simulator's suggested correction to the draft."""
 
 
 def draft(llm: LLMClient, model: SystemModel, memories: list[dict], feedback: str | None,
-          provenance: dict | None = None) -> list[Requirement]:
+          provenance: dict | None = None, dataset: DatasetContext | None = None) -> list[Requirement]:
     mem_txt = "\n".join(f"- [{m['kind']}] {m['text']}" for m in memories) or "(none)"
     prompt = (f"BLOCKS: {[b.model_dump(mode='json') for b in model.blocks]}\n"
               f"LINKS: {[l.model_dump() for l in model.links]}\nMEMORY:\n{mem_txt}\n"
               f"FEEDBACK TO ADDRESS: {feedback or '(none)'}")
     ctx = {"blocks": [{**b.model_dump(mode='json')} for b in model.blocks], "memories": memories, "feedback": feedback}
+    if dataset and dataset.status == "available":
+        ctx["observations"] = dataset.observations()
+        prompt += (f"\nHistorical detector observations: {ctx['observations']}. "
+                   "Consider missed events and unwanted activation for review. "
+                   "These observations provide neither vehicle parameters nor acceptance evidence.")
+    guard(prompt)
     out = llm.complete_json("draft_requirements", SYSTEM, prompt, ctx)
     if provenance is not None:
         provenance.update(ctx.get("generation", {}))
         provenance.update({"system_prompt": SYSTEM, "prompt": prompt, "memory_ids": [m["id"] for m in memories]})
-    return [Requirement.model_validate({**r, "status": "draft", "uid": None, "version": 1})
-            for r in out.get("requirements", [])]
+        guard(provenance)
+    proposals = validate_response(out, Drafts, {b.id for b in model.blocks})
+    return [Requirement.model_validate(row.model_dump()) for row in proposals]

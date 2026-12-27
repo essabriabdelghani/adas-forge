@@ -1,4 +1,5 @@
 import { AgentTimeline, OrchestrationGraph, currentStage } from '../components/Pipeline'
+import { ExecutionPanel, useExecutionHistory } from '../components/ExecutionPanel'
 import { Issues } from '../components/Issues'
 import { EmptyState } from '../components/layout/EmptyState'
 import { Icon } from '../components/ui/Icon'
@@ -9,6 +10,7 @@ import type { Run, View } from '../lib/nav'
 import type { Kind } from '../types'
 
 export function AgentsPage({ run, go }: { run: Run; go: (v: View) => void }) {
+  const history = useExecutionHistory(run)
   if (!run.runId) {
     return (
       <div className="space-y-5">
@@ -40,7 +42,10 @@ export function AgentsPage({ run, go }: { run: Run; go: (v: View) => void }) {
         </div>
       )}
 
-      <OrchestrationGraph events={run.events} status={run.status} auto={!!snap?.auto} />
+      <OrchestrationGraph events={run.events} status={run.status} auto={!!snap?.auto}
+        executions={history.log?.status === run.status ? history.log.executions : undefined} />
+
+      <ExecutionPanel key={run.runId} run={run} history={history} />
 
       {run.status === 'invalid_model' && (
         <div className="rounded-xl border-2 border-fail bg-white p-5 shadow-card">

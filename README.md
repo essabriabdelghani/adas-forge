@@ -3,7 +3,9 @@
 
 **Generate versioned ADAS requirements, inspect the executed checks and record a human decision.**
 
-See [Engineering history and verification](docs/engineering-history.md) for the review API, evidence scope, SQLite storage and recovery limits.
+See [Engineering history and verification](docs/engineering-history.md) for the review API, evidence scope and SQLite storage. [Execution history and recovery](docs/engineering-history.md#execution-history-and-recovery) explains how to inspect retries and resume interrupted workers.
+
+The [P0.3 agent reliability audit](docs/p03-agent-reliability-acceptance.md) records the acceptance checks, test results and remaining limitations.
 
 Draw (or paste) a Mermaid block diagram of an automotive function such as AEB. A LangGraph pipeline parses it, drafts requirements with an LLM, has a **deterministic judge** check them, then **pauses for your review**. Your edits, rejections and comments are stored in long-term memory and shape the next runs. An AEB simulator lets you check the physics behind a requirement.
 
@@ -36,7 +38,13 @@ Create a local `backend/.env` and set the provider key and model. `LLM_PROVIDER=
 | Fully local | install Ollama, `LLM_MODEL=ollama/qwen2.5:7b` |
 | Azure OpenAI | `LLM_MODEL=azure/<deployment>` plus the usual `AZURE_API_*` variables |
 
-All calls go through [LiteLLM](https://docs.litellm.ai), so changing provider never touches agent code. A fallback model is tried when the primary fails. Free-tier limits and model names change: check your provider.
+Live calls use [LiteLLM](https://docs.litellm.ai). On a transient failure, later attempts use `LLM_FALLBACK_MODEL` when configured. Set it to an empty string to retry only the primary model. Malformed proposals stop the run. Check which providers can receive the diagram, selected memories, reviewer feedback and any historical detector observations before using live models.
+
+### Inspect or resume a run
+
+Open **Traceability → Engineering history**, select a run and open **Agents → Execution history**. Expand a step for its memory, dataset and evidence references. If the worker stopped, check storage access and use **Resume execution** once the run shows **Interrupted**. SQLite recovery can reuse a saved decision. A run marked **Waiting for you** needs a human decision in **Review**.
+
+For AEB diagrams the workflow looks for [local Nexar evaluations](docs/detectors-and-data.md#nexar-context-in-requirements-runs) under `DATASET_DIR/nexar` or `DATA_DIR/nexar` by default. Set `NEXAR_MODE=off` to skip them. A partial dataset stops generation in the default `auto` mode. No footage is downloaded during generation.
 
 ## Try this 3-minute demo
 
@@ -74,7 +82,7 @@ Architecture diagrams (context, state machine, HITL sequence, memory, data model
 - **The human gate is a real pause**, not a polling loop: LangGraph `interrupt()` plus a checkpointer. State survives a server restart with the SQLite backend.
 - **Three kinds of long-term memory**: semantic (standards notes in `backend/knowledge/`), episodic (your past decisions), procedural (rules you chose to keep). Relevant rules receive a ranking bonus. The storage sits behind a small `MemoryStore` interface so SQLite can be swapped for pgvector or Qdrant.
 - **Offline by default.** The mock LLM and hash embeddings make tests and demos deterministic. Embeddings are re-indexed lazily if you switch embedding provider.
-- **Live view of the agents** through Server-Sent Events (`GET /api/runs/{id}/events`).
+- **Live view of the agents** through Server-Sent Events (`GET /api/runs/{id}/events`). SQLite retains the execution log across restarts at `GET /api/runs/{id}/executions`. Request recovery with `POST /api/runs/{id}/recover`.
 
 ## Honest limits
 

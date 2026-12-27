@@ -66,6 +66,7 @@ const PAGES: Record<Exclude<View, 'overview'>, PageInfo> = {
 
 const STATUS: Record<RunStatus, { text: string; cls: string; dot: string }> = {
   running: { text: 'Agents working', cls: 'border-code/30 bg-code-soft text-code', dot: 'bg-code' },
+  interrupted: { text: 'Interrupted', cls: 'border-signal bg-signalsoft text-[#7A4A06]', dot: 'bg-signal' },
   waiting_review: { text: 'Waiting for you', cls: 'border-signal bg-signalsoft text-[#7A4A06]', dot: 'bg-signal' },
   completed: { text: 'Approved', cls: 'border-pass/40 bg-passsoft text-pass', dot: 'bg-pass' },
   invalid_model: { text: 'Diagram needs fixes', cls: 'border-fail/40 bg-failsoft text-fail', dot: 'bg-fail' },
@@ -102,6 +103,7 @@ export default function App() {
     if (run.status === 'waiting_review') toast('Your decision is needed', { sub: 'The human gate paused the run.', tone: 'signal' })
     if (run.status === 'completed') toast('Requirements approved', { sub: 'Traceability and exports are ready.', tone: 'pass' })
     if (run.status === 'invalid_model') toast('The diagram needs fixes', { sub: 'The structure check stopped drafting.', tone: 'fail' })
+    if (run.status === 'interrupted') toast('Run interrupted', { sub: 'Inspect the execution history in Agents.', tone: 'signal' })
     if (run.status === 'failed') toast('The run failed', { tone: 'fail' })
   }, [run.status, run.browsing])
 
@@ -124,7 +126,7 @@ export default function App() {
   const stepState: Record<View, StepState> = {
     overview: 'idle',
     diagram: run.runId ? 'done' : 'idle',
-    agents: status === 'running' ? 'active' : status === 'invalid_model' || status === 'failed' ? 'error' : status ? 'done' : 'idle',
+    agents: status === 'running' ? 'active' : status === 'invalid_model' || status === 'failed' || status === 'interrupted' ? 'error' : status ? 'done' : 'idle',
     review: status === 'waiting_review' ? 'attention' : status === 'completed' ? 'done' : 'idle',
     verify: snap?.blockers.length ? 'error' : snap?.verification ? 'done' : 'idle',
     video: 'idle',
@@ -169,6 +171,12 @@ export default function App() {
           </div>
 
           {run.error && <p role="alert" className="mb-5 flex gap-2 rounded-xl border border-fail/40 bg-failsoft p-3 text-sm text-fail"><Icon name="alert" className="mt-0.5 h-4 w-4 shrink-0" />{run.error}</p>}
+          {status === 'interrupted' && view !== 'agents' && (
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-signal bg-signalsoft p-4">
+              <p className="font-semibold">This run was interrupted. Check its history and recovery options.</p>
+              <button className="btn-signal" onClick={() => setView('agents')}>Open execution history <Icon name="arrow" /></button>
+            </div>
+          )}
           {status === 'waiting_review' && view !== 'review' && (
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-signal bg-signalsoft px-5 py-3 shadow-card motion-safe:animate-rise">
               <p className="flex items-center gap-2.5 font-semibold"><span className="relative h-2.5 w-2.5"><span className="absolute inset-0 rounded-full bg-signal motion-safe:animate-ping2" /><span className="absolute inset-0 rounded-full bg-signal" /></span>The agents paused and are waiting for your decision.</p>

@@ -22,6 +22,8 @@ The first run with this version initializes `DATA_DIR/engineering.db` using SQLi
 | `revisions` | Primary key `(run_id, revision)`, immutable requirement set, generation or edit provenance and time |
 | `evidence` | Execution ID, run/revision foreign key, stage, timestamp and executed results |
 | `reviews` | Submitted decision, reviewer, reviewed revision, request, reviewed evidence IDs, resulting revision, final evidence IDs, timestamps and outcome |
+| `executions` | Node attempts, workflow events, validation results, timestamps, next nodes, data references, errors and successful state updates |
+| `workers` | Current worker ownership, lease expiry and recovery count for each run |
 
 The human-readable `REQ-nnn` can change after a new draft. Follow `uid` across the revisions in a run. A requirement version increments on changes to the label, text, blocks, ASIL, planned verification method or rationale. Review status is recorded independently. The source diagram and parsed model are fixed for a run.
 
@@ -31,7 +33,28 @@ Every revision has a field-level `changes` array. For a given UID, follow the re
 
 The review claim uses a conditional SQLite update. The final snapshot and review outcome publish in one transaction. A successful graph node alone cannot publish an approval. Long-term memory is updated separately after publication. Its failure is reported as a memory event and leaves the engineering record intact.
 
-The normal SQLite checkpointer supports resuming a paused revision after restart. An in-memory checkpointer supports review only while that process is alive. Published history remains readable in both cases. A process crash during an active worker may leave a running record and pending decision. There is no automatic replay of interrupted workers. EventSource history remains process-local.
+## Execution history and recovery
+
+The **Agents** page shows an execution log stored in `engineering.db`. Its input and output columns describe checks on the workflow data. A successful node can still report an engineering issue, for example when a simulation finds a collision. Expand a row for references to memories, evidence and the [Nexar dataset](detectors-and-data.md#nexar-context-in-requirements-runs). The live event stream belongs to one server process and can restart with an empty timeline.
+
+1. Open **Traceability → Engineering history** and select the run. A run marked `waiting_review` already has a published decision point. Use **Review** with the matching SQLite checkpoint.
+2. If the server stopped during active work, restore access to the same databases and open **Agents → Execution history**. A lost worker appears as `interrupted` after its lease expires. The initial lease is 60 seconds. During processing the worker renews it for the longer of the two configured timeouts plus 120 seconds. A detected checkpoint I/O failure can suspend a run immediately.
+3. Check for an existing review request in the history. **Resume execution** claims the interrupted worker and continues from its checkpoint. Any pending reviewer decision stays attached to the original gate. Do not submit it again. Reading history never starts work.
+4. Wait for the next published status. A missing or inconsistent checkpoint can still prevent recovery. A terminal `failed` or `invalid_model` run needs a new run after the cause is corrected. In-memory checkpoints support review only in the original process and cannot recover interrupted runs.
+
+The store commits each successful step and its revision or evidence together. If the checkpoint write failed afterward, recovery can reuse the recorded output when the step, node and input match. New runs also store a SHA-256 digest of each resulting state in `data_refs.state_sha256`. The service compares that digest before reusing an output or accepting a checkpoint for review or recovery. These comparisons detect inconsistent records. They cannot prove authenticity if both stores have been modified.
+
+An interrupted model call consumes an attempt. Recovery may call the provider again if attempts remain. The original step and model attempt limits still apply if a restarted service allows higher limits. Model calls that reached the client include the task, provider and model in `data_refs.model_call` when the attempt is logged. Earlier interruptions can leave these details unavailable. A completed run still requires matching human approval and fresh passing evidence. History and the downloaded JSON can contain source text, prompts, reviewer details, feedback and node outputs. Restrict access accordingly.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `CHECKPOINT_BACKEND` | `sqlite` | Persistent graph state in `DATA_DIR/checkpoints.db`. The alternative is `memory`. |
+| `LLM_TIMEOUT_S` / `TOOL_TIMEOUT_S` | 60 / 60 | Seconds allowed per model call or bounded tool operation. The worker discards late results. |
+| `LLM_MAX_ATTEMPTS` | 3 | Total attempts per parser or writer invocation on a transient provider failure or timeout. |
+| `RETRY_BACKOFF_S` | 0.5 | Delay in seconds before the first retry. Each subsequent delay doubles. |
+| `MAX_VALIDATION_ATTEMPTS` | 3 | Generated drafts per correction cycle. A reviewer rejection starts a new cycle. |
+| `MAX_GRAPH_STEPS` | 100 | Step budget across the entire run, including human decisions. |
+| `MAX_RECOVERIES` | 3 | Maximum recovery claims across the run. |
 
 ## API
 
@@ -40,7 +63,9 @@ The normal SQLite checkpointer supports resuming a paused revision after restart
 | `POST /api/runs` | Start a run with `source`, optional `title` and legacy `policy` |
 | `GET /api/runs` | Latest 100 run summaries |
 | `GET /api/runs/{id}` | Published state, revision, evidence IDs, pending review, blockers and any approval |
-| `GET /api/runs/{id}/history` | Source, snapshot, revisions, diffs, evidence, generation context and decisions |
+| `GET /api/runs/{id}/history` | Source, snapshot, revisions, diffs, evidence, generation context, decisions and full execution log |
+| `GET /api/runs/{id}/executions` | Status, checkpoint durability, recovery count, recovery blocker and execution rows without state outputs |
+| `POST /api/runs/{id}/recover` | Request recovery of an interrupted SQLite run. No body required. HTTP 409 indicates an ineligible or already claimed run. |
 | `POST /api/runs/{id}/review` | Request an explicit edit, rejection or approval |
 | `GET /api/runs/{id}/export/{sysml or trace}` | Approved artifacts with run and revision references |
 

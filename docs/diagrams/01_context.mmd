@@ -3,6 +3,9 @@ flowchart LR
   FE <-->|REST + SSE| API["FastAPI gateway"]
   API --> RUN["Run service<br/>thread per run"]
   RUN --> G["LangGraph orchestrator<br/>agents + judge + human gate"]
+  RUN --> DB[("Engineering history<br/>revisions, evidence, reviews, workers")]
+  G --> DB
+  G --> DATA["Read-only Nexar archive<br/>labels, clips and detector results"]
   G --> LLM["LLM via LiteLLM<br/>Gemini / Groq / Ollama / Azure / mock"]
   G --> STM[("Short-term memory<br/>graph checkpoints (SQLite)")]
   G --> LTM[("Long-term memory<br/>semantic / episodic / procedural")]

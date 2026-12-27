@@ -2,8 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { API, api } from '../api'
 import type { Decision, Policy, RunEvent, Snapshot } from '../types'
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
-const SETTLE_ON = ['interrupt', 'run_completed', 'run_failed', 'resumed']
+const REFRESH_ON = ['interrupt', 'run_completed', 'run_failed', 'resumed', 'interrupted', 'recovering']
 
 /** Démarre un run, suit ses événements en SSE (timeline) et garde un instantané à jour (état du graphe). */
 export function useRun() {
@@ -12,75 +11,92 @@ export function useRun() {
   const [snap, setSnap] = useState<Snapshot | null>(null)
   const [browsing, setBrowsing] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const settling = useRef(0)
+  const [syncError, setSyncError] = useState<string | null>(null)
+  const request = useRef(0)
   const active = useRef<string | null>(null)
 
   const refresh = useCallback(async (id: string) => {
+    if (active.current !== id) return
+    const ticket = ++request.current
     try {
       const s = await api.getRun(id)
-      if (active.current === id) setSnap(s)
-    } catch (e) { if (active.current === id) setError((e as Error).message) }
-  }, [])
-
-  // Le statut « waiting_review » est posé juste après l'événement : on interroge jusqu'à stabilisation.
-  const settle = useCallback(async (id: string) => {
-    const ticket = ++settling.current
-    for (let i = 0; i < 25 && ticket === settling.current; i++) {
-      const s = await api.getRun(id).catch(() => null)
-      if (active.current !== id || ticket !== settling.current) return
-      if (s) setSnap(s)
-      if (s && s.status !== 'running') return
-      await sleep(300)
+      if (active.current !== id || ticket !== request.current) return
+      setSnap(s)
+      setSyncError(null)
+    } catch (e) {
+      if (active.current === id && ticket === request.current) setSyncError((e as Error).message)
     }
   }, [])
 
   useEffect(() => {
     if (!runId) return
     const es = new EventSource(`${API}/api/runs/${runId}/events`)
+    es.onopen = () => void refresh(runId)
     es.onmessage = (m) => {
       if (active.current !== runId) return
       const e: RunEvent = JSON.parse(m.data)
-      setEvents((prev) => (prev.some((x) => x.seq === e.seq) ? prev : [...prev, e]))
-      if (SETTLE_ON.includes(e.type)) void settle(runId)
-      else if (e.type === 'agent_finished') void refresh(runId)
+      setEvents(prev => {
+        // The event bus starts numbering from one again after a server restart.
+        if (e.seq === 1 && prev[0]?.ts !== e.ts) return [e]
+        return prev.some(x => x.seq === e.seq) ? prev : [...prev, e]
+      })
+      if (REFRESH_ON.includes(e.type)) void refresh(runId)
     }
     return () => es.close()
-  }, [runId, refresh, settle])
+  }, [runId, refresh])
 
   const open = useCallback(async (id: string, fromHistory = true) => {
-    settling.current++
     active.current = id
     setBrowsing(fromHistory)
-    setError(null); setEvents([]); setSnap(null); setRunId(id)
+    setError(null); setSyncError(null); setEvents([]); setSnap(null); setRunId(id)
     await refresh(id)
   }, [refresh])
 
   const start = useCallback(async (source: string, title: string, policy: Policy) => {
     active.current = null
     setRunId(null)
-    setError(null); setEvents([]); setSnap(null)
+    setError(null); setSyncError(null); setEvents([]); setSnap(null)
     try { await open((await api.startRun(source, title, policy)).run_id, false) } catch (e) { setError((e as Error).message) }
   }, [open])
 
-  const review = useCallback(async (d: Decision) => {
+  const resume = useCallback(async (decision?: Decision) => {
     if (!runId) return
     setError(null)
     try {
-      await api.review(runId, d)
+      if (decision) await api.review(runId, decision)
+      else await api.recover(runId)
       if (active.current !== runId) return
       setBrowsing(false)
       setSnap((s) => (s ? { ...s, status: 'running', pending_review: null } : s))
-      void settle(runId)
+      void refresh(runId)
     } catch (e) {
       if (active.current === runId) {
         setError((e as Error).message)
         await refresh(runId)
       }
     }
-  }, [runId, settle, refresh])
+  }, [runId, refresh])
 
-  const reset = useCallback(() => { settling.current++; active.current = null; setRunId(null); setEvents([]); setSnap(null); setError(null) }, [])
+  const review = useCallback((d: Decision) => resume(d), [resume])
+  const recover = useCallback(async () => {
+    if (snap?.status === 'interrupted') await resume()
+  }, [snap?.status, resume])
+
+  // Reconcile even if the worker disappeared without sending a final event.
+  useEffect(() => {
+    if (!runId || (snap && snap.status !== 'running' && !syncError)) return
+    let live = true
+    let timer: number
+    const poll = async () => {
+      await refresh(runId)
+      if (live) timer = window.setTimeout(poll, 3000)
+    }
+    timer = window.setTimeout(poll, 3000)
+    return () => { live = false; window.clearTimeout(timer) }
+  }, [runId, snap?.status, syncError, refresh])
+
+  const reset = useCallback(() => { active.current = null; setRunId(null); setEvents([]); setSnap(null); setError(null); setSyncError(null) }, [])
 
   const status = snap?.status ?? (runId ? 'running' : null)
-  return { runId, events, snap, status, error, start, open, browsing, review, reset }
+  return { runId, events, snap, status, error: error ?? syncError, start, open, browsing, review, recover, reset }
 }

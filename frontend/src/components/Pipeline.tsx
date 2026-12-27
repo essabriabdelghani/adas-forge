@@ -1,40 +1,60 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AGENTS, ROLE, agentMeta, type AgentMeta } from '../lib/agents'
-import type { MemoryItem, RunEvent, RunStatus } from '../types'
+import type { MemoryItem, NodeExecution, RunEvent, RunStatus } from '../types'
 import { Icon, IconGlyph } from './ui/Icon'
 
 type St = 'done' | 'active' | 'attention' | 'error' | 'pending' | 'skipped' | 'idle'
 type Loop = 'judge' | 'verifier' | 'human'
 
-/** State of each of the 8 stages, derived from the event stream (the correction loops pass through « Writer » again). */
-function useStages(events: RunEvent[], status: RunStatus | null, auto: boolean) {
+/** Use saved transitions for reopened runs. Transport retries are not new engineering drafts. */
+function useStages(events: RunEvent[], status: RunStatus | null, auto: boolean, executions?: NodeExecution[]) {
   return useMemo(() => {
     const order = AGENTS.map((s) => s.id)
+    const loops: Record<Loop, number> = { judge: 0, verifier: 0, human: 0 }
+    if (executions?.length && status !== 'running') {
+      const steps = executions.filter(e => e.node !== 'workflow')
+      const agent = (e: NodeExecution) => e.node === 'load_dataset' ? 'memory' : e.agent
+      const done = steps.filter(e => e.status === 'succeeded')
+      const drafts = done.filter(e => e.node === 'draft_requirements').length
+      for (const row of done) {
+        if (row.next_node === 'draft_requirements' && row.node === 'validate') loops.judge++
+        if (row.next_node === 'draft_requirements' && row.node === 'verify') loops.verifier++
+        if (row.node === 'apply_decision' && row.next_node === 'retrieve_memory') loops.human++
+      }
+      const latest = steps[steps.length - 1]
+      const states = order.map((id): St => {
+        if (id === 'human' && status === 'waiting_review') return 'attention'
+        if (id === 'judge' && status === 'invalid_model') return 'error'
+        if (latest && id === agent(latest) && ['failed', 'running', 'interrupted'].includes(latest.status)) return 'error'
+        if (done.some(e => agent(e) === id)) return 'done'
+        return status === 'waiting_review' ? 'skipped' : 'pending'
+      })
+      return { states, drafts, loops }
+    }
     const seen = events.filter((e) => e.agent && order.includes(e.agent))
     const last = seen.length ? order.indexOf(seen[seen.length - 1].agent!) : -1
-    const drafts = events.filter((e) => e.type === 'agent_started' && e.agent === 'requirements').length
+    const drafts = events.filter((e) => e.type === 'agent_finished' && e.agent === 'requirements').length
     const stateOf = (i: number, id: string): St => {
       if (!status) return 'idle'
       if (status === 'completed') return id === 'human' && auto ? 'skipped' : 'done'
       if (status === 'invalid_model') return id === 'judge' ? 'error' : i < 1 ? 'done' : 'pending'
-      if (status === 'failed' && i === last) return 'error'
+      if ((status === 'failed' || status === 'interrupted') && i === last) return 'error'
       if (i < last) return 'done'
       if (i === last) return status === 'waiting_review' && id === 'human' ? 'attention' : status === 'running' ? 'active' : 'done'
       return 'pending'
     }
     // Which critic sent the draft back? Look at the last checker before every new draft.
-    const loops: Record<Loop, number> = { judge: 0, verifier: 0, human: 0 }
     let firstDraft = true
     events.forEach((e, k) => {
-      if (e.type !== 'agent_started' || e.agent !== 'requirements') return
+      if (e.type !== 'agent_finished' || e.agent !== 'requirements') return
       if (firstDraft) { firstDraft = false; return }
       for (let j = k - 1; j >= 0; j--) {
         const a = events[j].agent
         if (a === 'judge' || a === 'verifier' || a === 'human') { loops[a]++; break }
       }
     })
-    return { states: AGENTS.map((a, i) => stateOf(i, a.id)), drafts, loops, last }
-  }, [events, status, auto])
+    return { states: AGENTS.map((a, i) => stateOf(i, a.id)), drafts, loops }
+  }, [events, status, auto, executions])
 }
 
 /** The agent working right now (or the last one that spoke), with its latest message. */
@@ -72,10 +92,12 @@ function Arc({ from, to, h, label, used, tone = '#8DB4FA', below = false, dashed
 
 /**
  * The LangGraph pipeline as it really is: a straight line of agents, three critics that can send the draft
- * back to the writer, a gate that may skip you, and a judge that can stop everything. Live states come from SSE.
+ * back to the writer, mandatory review, and a judge that can stop everything.
  */
-export function OrchestrationGraph({ events, status, auto }: { events: RunEvent[]; status: RunStatus | null; auto: boolean }) {
-  const { states, drafts, loops } = useStages(events, status, auto)
+export function OrchestrationGraph({ events, status, auto, executions }: {
+  events: RunEvent[]; status: RunStatus | null; auto: boolean; executions?: NodeExecution[]
+}) {
+  const { states, drafts, loops } = useStages(events, status, auto, executions)
   const [hover, setHover] = useState<number | null>(null)
   const activeIdx = states.findIndex((s) => s === 'active' || s === 'attention')
   const focus = hover ?? (activeIdx >= 0 ? activeIdx : null)
@@ -96,7 +118,7 @@ export function OrchestrationGraph({ events, status, auto }: { events: RunEvent[
           </defs>
 
           {/* Feedback loops: every critic can send the draft back to the generative writer. */}
-          <Arc from={XS[1]} to={XS[3] - 6} h={88} label="judge finds errors → redraft (max 3)" used={loops.judge} tone="#8DB4FA" />
+          <Arc from={XS[1]} to={XS[3] - 6} h={88} label="judge finds errors → redraft" used={loops.judge} tone="#8DB4FA" />
           <Arc from={XS[4]} to={XS[3] + 6} h={88} label="physics fails → stricter value" used={loops.verifier} tone="#8DB4FA" />
           <Arc from={XS[7]} to={XS[3]} h={136} label="you send it back with a comment" used={loops.human} tone="#F8C45C" />
 

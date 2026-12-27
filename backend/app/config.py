@@ -1,5 +1,8 @@
 """Configuration centralisée (variables d'environnement / fichier .env)."""
 import os
+from typing import Literal
+
+from pydantic import Field
 from functools import lru_cache
 
 from dotenv import load_dotenv
@@ -14,11 +17,18 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     # --- LLM (via LiteLLM : changer de fournisseur = changer une variable) ---
-    llm_provider: str = "auto"  # auto | litellm | mock
+    llm_provider: Literal["auto", "litellm", "mock"] = "auto"  # auto | litellm | mock
     llm_model: str = "gemini/gemini-2.0-flash"
     llm_fallback_model: str = "groq/llama-3.3-70b-versatile"
     llm_temperature: float = 0.2
-    llm_timeout_s: int = 60
+    llm_timeout_s: float = Field(60, gt=0, le=300)
+    llm_max_attempts: int = Field(3, ge=1, le=5)
+    retry_backoff_s: float = Field(0.5, ge=0, le=5)
+    tool_timeout_s: float = Field(60, gt=0, le=300)
+    max_graph_steps: int = Field(100, ge=1, le=500)
+    max_recoveries: int = Field(3, ge=1, le=10)
+    dataset_dir: str | None = None  # read-only data root, defaults to data_dir
+    nexar_mode: Literal["auto", "required", "off"] = "auto"
 
     # --- Embeddings pour la mémoire long terme ---
     embedding_provider: str = "hash"  # hash (offline, 0 dépendance) | litellm
@@ -26,16 +36,16 @@ class Settings(BaseSettings):
 
     # --- Stockage ---
     data_dir: str = "data"
-    checkpoint_backend: str = "sqlite"  # sqlite | memory  (mémoire court terme)
+    checkpoint_backend: Literal["sqlite", "memory"] = "sqlite"  # sqlite | memory  (mémoire court terme)
 
     # --- Pipeline ---
-    max_validation_attempts: int = 3
+    max_validation_attempts: int = Field(3, ge=1, le=10)
     # --- Simulation par vidéo (vision) ---
     vision_conf: float = 0.35
     video_max_seconds: int = 60
     video_max_mb: int = 300
 
-    hitl_policy: str = "conditional"  # conditional | always
+    hitl_policy: Literal["conditional", "always"] = "conditional"  # conditional | always
     hitl_min_asil: str = "C"  # seuil d'escalade vers l'humain
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 

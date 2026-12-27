@@ -1,6 +1,8 @@
 """Versioned drafts and human decisions with independent, durable execution evidence."""
 from __future__ import annotations
 
+from pathlib import Path
+
 from pydantic import ValidationError
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
@@ -8,6 +10,9 @@ from langgraph.types import interrupt
 from app.agents import parser as parser_agent
 from app.agents import requirements as req_agent
 from app.config import Settings
+from app.datasets import DatasetContext, load_nexar
+from app.graph.runtime import instrument
+from app.reliability import Failure, bounded, guard
 from app.domain.models import Issue, ReviewDecision, Requirement, SystemModel, TraceLink
 from app.graph.bus import EventBus
 from app.domain.revisions import assign_identities
@@ -37,7 +42,7 @@ def build_graph(llm: LLMClient, memory: MemoryStore, bus: EventBus, checkpointer
         bus.emit(r, "agent_started", "parser", "Reading the diagram")
         model, issues = parse_mermaid(state["source"], state.get("title", "Untitled"))
         if not errors(issues):
-            model = parser_agent.enrich_blocks(llm, model)
+            model = bounded(lambda: parser_agent.enrich_blocks(llm, model), settings.llm_timeout_s)
         bus.emit(r, "agent_finished", "parser", f"{len(model.blocks)} blocks, {len(model.links)} links", model=model.model_dump(mode="json"))
         aeb = any(is_aeb_controller(b) for b in model.blocks)
         return {"profile": "aeb" if aeb else "unsupported", "model": model.model_dump(mode="json"), "model_issues": [i.model_dump() for i in issues],
@@ -53,13 +58,25 @@ def build_graph(llm: LLMClient, memory: MemoryStore, bus: EventBus, checkpointer
         return {"model_issues": issues, "status": "invalid_model" if errs else "running"}
 
     def after_check(state: RunState):
-        return END if state["status"] == "invalid_model" else "retrieve_memory"
+        return END if state["status"] == "invalid_model" else "load_dataset"
+
+    def dataset_node(state: RunState):
+        if state["profile"] == "aeb":
+            root = Path(settings.dataset_dir or settings.data_dir)
+            dataset = bounded(lambda: load_nexar(root, settings.nexar_mode), settings.tool_timeout_s)
+        else:
+            dataset = DatasetContext(status="not_applicable", note="No AEB controller in this diagram.")
+        bus.emit(rid(state), "dataset", "memory", dataset.note, status=dataset.status,
+                 fingerprint=dataset.fingerprint, observations=dataset.observations())
+        return {"dataset": dataset.model_dump(mode="json")}
 
     def memory_node(state: RunState):
         r, model = rid(state), SystemModel(**state["model"])
         bus.emit(r, "agent_started", "memory", "Searching long-term memory")
         query = " ".join(b.label for b in model.blocks) + " " + (state.get("feedback") or "") + " requirements shall"
-        hits = [h.model_dump() for h in memory.search(query, k=6)]
+        found = bounded(lambda: memory.search(query, k=6), settings.tool_timeout_s)
+        hits = [{**h.model_dump(), "meta": {}} for h in found]
+        guard(hits)
         bus.emit(r, "memory", "memory", f"{len(hits)} relevant memory item(s)", hits=hits)
         return {"memories": hits}
 
@@ -69,8 +86,10 @@ def build_graph(llm: LLMClient, memory: MemoryStore, bus: EventBus, checkpointer
         judge = "; ".join(i["message"] for i in state.get("validation_issues", []) if i["severity"] == "error")
         parts = [state.get("feedback") or "", f"JUDGE ERRORS: {judge}" if judge else "", state.get("verify_feedback") or ""]
         full_feedback = " | ".join(p for p in parts if p) or None
-        provenance = {"attempt": attempt}
-        reqs = req_agent.draft(llm, SystemModel(**state["model"]), state.get("memories", []), full_feedback, provenance)
+        dataset = DatasetContext.model_validate(state["dataset"])
+        provenance = {"attempt": attempt, "dataset": dataset.fingerprint, "step": state["step"] + 1}
+        reqs = bounded(lambda: req_agent.draft(llm, SystemModel(**state["model"]), state.get("memories", []),
+                                               full_feedback, provenance, dataset), settings.llm_timeout_s)
         result = new_revision(state, reqs, "generated", provenance)
         bus.emit(r, "agent_finished", "requirements", f"{len(reqs)} requirement(s) drafted", attempt=attempt)
         return {**result, "attempts": attempt, "decision": None}
@@ -79,6 +98,9 @@ def build_graph(llm: LLMClient, memory: MemoryStore, bus: EventBus, checkpointer
         rev = state.get("revision", 0) + 1
         reqs = assign_identities(reqs_of(state), proposed, human=origin == "edited")
         data = [q.model_dump(mode="json") for q in reqs]
+        guard(data)
+        provenance["dataset"] = state["dataset"]["fingerprint"]
+        provenance["step"] = state["step"] + 1
         history.revision(rid(state), rev, origin, provenance, data)
         return {"revision": rev, "origin": origin, "requirements": data, "verification": None,
                 "verify_feedback": None, "adversary": [], "validation_issues": [], "validation_checks": [],
@@ -90,7 +112,7 @@ def build_graph(llm: LLMClient, memory: MemoryStore, bus: EventBus, checkpointer
         return {**state.get("evidence_ids", {}), stage: key}
 
     def can_retry(state):
-        return not state.get("decision") and state["attempts"] < settings.max_validation_attempts
+        return not state.get("decision") and state["attempts"] < state["attempts_limit"]
 
     def validate_node(state: RunState):
         r, checks = rid(state), []
@@ -111,7 +133,7 @@ def build_graph(llm: LLMClient, memory: MemoryStore, bus: EventBus, checkpointer
         r = rid(state)
         bus.emit(r, "agent_started", "verifier", "Running the AEB suite and applicable requirement tests")
         try:
-            rep = verify(reqs_of(state), SystemModel(**state["model"]))
+            rep = bounded(lambda: verify(reqs_of(state), SystemModel(**state["model"])), settings.tool_timeout_s)
         except (ValidationError, IncompleteSuiteError) as exc:
             if isinstance(exc, IncompleteSuiteError):
                 issue = Issue(code="V002", message=str(exc)).model_dump()
@@ -137,7 +159,8 @@ def build_graph(llm: LLMClient, memory: MemoryStore, bus: EventBus, checkpointer
     def adversary_node(state: RunState):
         r = rid(state)
         bus.emit(r, "agent_started", "adversary", "Exploring failure scenarios")
-        worst = worst_cases(state["verification"]["params"], limit=3, samples=200, seed=42)
+        worst = bounded(lambda: worst_cases(state["verification"]["params"], limit=3, samples=200, seed=42),
+                        settings.tool_timeout_s)
         data = [w.model_dump(mode="json") for w in worst]
         ids = record(state, "adversary", {"simulator": MODEL_VERSION, "seed": 42, "samples": 200, "limit": 3, "worst": data})
         bus.emit(r, "adversary", "adversary", f"{len(worst)} counterexamples retained", worst=data)
@@ -151,6 +174,11 @@ def build_graph(llm: LLMClient, memory: MemoryStore, bus: EventBus, checkpointer
         blockers = approval_blockers(issues, report, state["profile"])
         reasons = gate_reasons(state["requirements"], issues, report, settings.hitl_min_asil,
                                state["policy"], state.get("rejected_once", False))
+        dataset = DatasetContext.model_validate(state["dataset"])
+        reasons.append(dataset.note)
+        for item in dataset.observations():
+            reasons.append(f"{item['source']}: {item['anticipated']}/{item['collisions']} anticipated, "
+                           f"alarms on {item['normal_with_alarm']}/{item['normal']} normal clips.")
         if state.get("adversary"):
             reasons.append("Exploratory search found collisions outside the acceptance suite. Review their relevance.")
         if state.get("reviewed_evidence") and state["reviewed_evidence"] != evidence(state):
@@ -171,16 +199,22 @@ def build_graph(llm: LLMClient, memory: MemoryStore, bus: EventBus, checkpointer
                    "revision": state["revision"], "gate_id": state["evidence_ids"]["gate"], "blockers": state["blockers"],
                    "issues": state["validation_issues"], "reasons": state["gate_reasons"],
                    "verification": state.get("verification"), "adversary": state.get("adversary", [])}
-        d = ReviewDecision.model_validate(interrupt(payload))
+        review_id = interrupt(payload)
+        d = ReviewDecision.model_validate(history.pending_decision(rid(state), review_id))
         if d.revision != state["revision"] or d.gate_id != state["evidence_ids"]["gate"]:
             raise ValueError("Stale decision.")
         bus.emit(rid(state), "resumed", "human", f"Reviewer chose {d.decision}")
-        return {"decision": d.model_dump(mode="json"), "status": "running"}
+        return {"decision": {"review_id": review_id, "decision": d.decision,
+                             "revision": d.revision, "gate_id": d.gate_id}, "status": "running"}
 
     def apply_node(state: RunState):
-        d = ReviewDecision.model_validate(state["decision"])
+        record = history.pending_decision(rid(state), state["decision"]["review_id"])
+        d = ReviewDecision.model_validate(record)
+        if d.revision != state["revision"] or d.gate_id != state["evidence_ids"]["gate"]:
+            raise Failure("state")
         if d.decision == "approve":
-            return {"reviewed_evidence": evidence(state), "evidence_ids": {}}
+            return {"reviewed_evidence": evidence(state), "evidence_ids": {}, "verification": None,
+                    "validation_checks": [], "validation_issues": [], "adversary": []}
         if d.decision == "edit":
             return new_revision(state, d.requirements, "edited", {"reviewer": d.reviewer, "feedback": d.feedback})
         return {"feedback": d.feedback or "Rejected without comment.", "attempts": 0,
@@ -194,23 +228,28 @@ def build_graph(llm: LLMClient, memory: MemoryStore, bus: EventBus, checkpointer
                            version=q.version).model_dump() for q in reqs for bid in q.block_ids]
         return {"requirements": [q.model_dump(mode="json") for q in reqs], "trace": trace, "status": "completed"}
 
+    def after_decision(state):
+        return "retrieve_memory" if state["decision"]["decision"] == "reject" else "validate"
+
+    # Decide exactly once. The recorded next_node is also the edge LangGraph follows.
     g = StateGraph(RunState)
-    for name, fn in [("parse", parse_node), ("check_model", check_node), ("retrieve_memory", memory_node),
-                     ("draft_requirements", draft_node), ("validate", validate_node), ("verify", verify_node),
-                     ("adversary", adversary_node), ("gate", gate_node), ("human_review", review_node),
-                     ("apply_decision", apply_node), ("commit", commit_node)]:
-        g.add_node(name, fn)
+    nodes = [
+        ("parse", parse_node, None, ["check_model"]),
+        ("check_model", check_node, after_check, ["load_dataset", END]),
+        ("load_dataset", dataset_node, None, ["retrieve_memory"]),
+        ("retrieve_memory", memory_node, None, ["draft_requirements"]),
+        ("draft_requirements", draft_node, None, ["validate"]),
+        ("validate", validate_node, after_validate, ["draft_requirements", "verify", "gate"]),
+        ("verify", verify_node, after_verify, ["draft_requirements", "adversary", "gate"]),
+        ("adversary", adversary_node, None, ["gate"]),
+        ("gate", gate_node, after_gate, ["commit", "human_review"]),
+        ("human_review", review_node, None, ["apply_decision"]),
+        ("apply_decision", apply_node, after_decision, ["retrieve_memory", "validate"]),
+        ("commit", commit_node, None, [END]),
+    ]
+    for name, fn, route, destinations in nodes:
+        select = route or (lambda state, target=destinations[0]: target)
+        g.add_node(name, instrument(name, fn, select, destinations, history, settings, bus))
+        g.add_conditional_edges(name, lambda state: state["next_node"], destinations)
     g.add_edge(START, "parse")
-    g.add_edge("parse", "check_model")
-    g.add_conditional_edges("check_model", after_check, ["retrieve_memory", END])
-    g.add_edge("retrieve_memory", "draft_requirements")
-    g.add_edge("draft_requirements", "validate")
-    g.add_conditional_edges("validate", after_validate, ["draft_requirements", "verify", "gate"])
-    g.add_conditional_edges("verify", after_verify, ["draft_requirements", "adversary", "gate"])
-    g.add_edge("adversary", "gate")
-    g.add_conditional_edges("gate", after_gate, ["commit", "human_review"])
-    g.add_edge("human_review", "apply_decision")
-    g.add_conditional_edges("apply_decision", lambda state: "retrieve_memory" if state["decision"]["decision"] == "reject"
-                            else "validate", ["retrieve_memory", "validate"])
-    g.add_edge("commit", END)
     return g.compile(checkpointer=checkpointer)

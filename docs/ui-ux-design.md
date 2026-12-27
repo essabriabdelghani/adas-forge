@@ -1,6 +1,6 @@
 # ADAS-Forge — UI/UX design notes
 
-The interface was redesigned so a first-time visitor understands **what ADAS-Forge does in about ten seconds**, and an engineer can **see the agents reason** instead of reading logs. Backend, API contracts, data types and the run/SSE hook are unchanged: this is a presentation-layer redesign only.
+The interface introduces the workflow through a live view of the agents. **Agents → Execution history** shows durable step records, retries and data references even after the live stream restarts. An interrupted run links to the [recovery procedure](engineering-history.md#execution-history-and-recovery).
 
 ## 1. Problems found in the previous UI
 
@@ -64,6 +64,7 @@ journey
 |---|---|
 | `pages/OverviewPage.tsx` | Hero with live simulation, 5-step flow, real pipeline, principles, stack, glossary |
 | `components/Pipeline.tsx` → `OrchestrationGraph` | SVG LangGraph view: 8 agents, 3 critic loops (with ×n counters), mandatory review, judge stop branch |
+| `components/ExecutionPanel.tsx` | Node history, input and output checks, recovery eligibility and Nexar observations |
 | `components/RoadScene.tsx` | Animated top-down replay of a simulator run: radar cone, brake lights, gap, TTC gauge, scrubber, slow-mo |
 | `components/VerificationPanel.tsx` | Donut verdict, worst-case parameters with sources, verification matrix, verdict per requirement |
 | `components/TraceView.tsx` | 3-column trace graph with hover-to-follow-chain and coverage stats |

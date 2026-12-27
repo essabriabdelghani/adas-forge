@@ -20,6 +20,7 @@ from app.judge.aeb_sim import ENGINEERING_SUITE, run_suite, simulate
 from app.judge.mermaid_parser import parse_mermaid
 from app.judge.model_checker import check_model
 from app.engineering import RunConflict, RunNotFound
+from app.reliability import Failure, guard
 from app.vision.schemas import VideoParams
 from app.vision.service import ALLOWED, VideoNotFound
 
@@ -28,7 +29,7 @@ router = APIRouter(prefix="/api")
 
 class StartRun(BaseModel):
     source: str = Field(min_length=5, max_length=20000)
-    title: str = "Untitled"
+    title: str = Field("Untitled", max_length=256)
     policy: Literal["always", "conditional"] | None = None  # None = valeur par défaut du serveur
 
 
@@ -70,7 +71,10 @@ def parse(body: StartRun):
 
 @router.post("/runs")
 def start_run(body: StartRun):
-    return {"run_id": c().runs.start(body.source, body.title, body.policy)}
+    try:
+        return {"run_id": c().runs.start(body.source, body.title, body.policy)}
+    except Failure as exc:
+        raise HTTPException(422, exc.info()) from None
 
 
 @router.get("/runs")
@@ -94,10 +98,36 @@ def get_run(run_id: str):
         raise HTTPException(404, "Unknown run")
 
 
+@router.get("/runs/{run_id}/executions")
+def run_executions(run_id: str):
+    service = c().runs
+    try:
+        snapshot = service.history.snapshot(run_id, include_executions=True)
+    except RunNotFound:
+        raise HTTPException(404, "Unknown run")
+    return {"run_id": run_id, "status": snapshot["status"], "recoveries": snapshot["recoveries"],
+            "durable": snapshot.get("checkpoint_backend", service.settings.checkpoint_backend) == "sqlite",
+            "recovery_blocker": service.recovery_blocker(snapshot),
+            "executions": snapshot["executions"]}
+
+
+@router.post("/runs/{run_id}/recover")
+def recover_run(run_id: str):
+    try:
+        c().runs.recover(run_id)
+    except RunNotFound:
+        raise HTTPException(404, "Unknown run")
+    except RunConflict as exc:
+        raise HTTPException(409, str(exc))
+    return {"run_id": run_id}
+
+
 @router.post("/runs/{run_id}/review")
 def review(run_id: str, body: ReviewDecision):
     try:
         c().runs.review(run_id, body.model_dump(mode="json"))
+    except Failure as exc:
+        raise HTTPException(422, exc.info()) from None
     except RunNotFound:
         raise HTTPException(404, "Unknown run")
     except RunConflict as e:
@@ -175,6 +205,10 @@ def list_memory(kind: str | None = None):
 def add_memory(body: MemoryIn):
     if body.kind not in ("semantic", "episodic", "procedural"):
         raise HTTPException(422, "Unknown memory kind")
+    try:
+        guard(body.text)
+    except Failure as exc:
+        raise HTTPException(422, exc.info()) from None
     return c().memory.add(body.kind, body.text, {"source": "manual"})
 
 

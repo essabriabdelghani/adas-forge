@@ -44,6 +44,12 @@ def _draft(ctx: dict) -> list[dict]:
             add(f"The {name} shall achieve a deceleration of at least 8 m/s² within 150 ms after receiving a braking request.", b["id"], "C", "test", "Actuation delay is part of the stopping distance.")
         elif k == "hmi":
             add(f"The {name} shall warn the driver at least 0.8 s before the emergency braking request.", b["id"], "A", "test", "Gives the driver a chance to react first.")
+    for observation in ctx.get("observations", []):
+        for req in reqs:
+            if "time-to-collision" in req["text"]:
+                req["rationale"] += (
+                    f" Review {observation['source']}: {observation['anticipated']}/{observation['collisions']} "
+                    f"anticipated, alarms on {observation['normal_with_alarm']}/{observation['normal']} normal clips.")
     if feedback:
         for r in reqs:
             r["rationale"] += f" Reviewed after feedback: {feedback[:80]}"

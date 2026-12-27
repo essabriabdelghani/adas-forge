@@ -11,6 +11,9 @@ flowchart LR
   FE <-->|REST + SSE| API["FastAPI gateway"]
   API --> RUN["Run service<br/>thread per run"]
   RUN --> G["LangGraph orchestrator<br/>agents + judge + human gate"]
+  RUN --> DB[("Engineering history<br/>revisions, evidence, reviews, workers")]
+  G --> DB
+  G --> DATA["Read-only Nexar archive<br/>labels, clips and detector results"]
   G --> LLM["LLM via LiteLLM<br/>Gemini / Groq / Ollama / Azure / mock"]
   G --> STM[("Short-term memory<br/>graph checkpoints (SQLite)")]
   G --> LTM[("Long-term memory<br/>semantic / episodic / procedural")]
@@ -27,7 +30,8 @@ stateDiagram-v2
   [*] --> parse
   parse --> check_model
   check_model --> [*]: invalid model
-  check_model --> retrieve_memory: valid model
+  check_model --> load_dataset: valid model
+  load_dataset --> retrieve_memory: context recorded
   retrieve_memory --> draft_requirements
   draft_requirements --> validate: save generated revision
   validate --> draft_requirements: errors and retries available
@@ -48,6 +52,8 @@ stateDiagram-v2
 ## Human-in-the-loop sequence
 
 A paused run releases its worker. Resuming after a restart requires the matching SQLite checkpoint and engineering database.
+
+Every node validates its inputs and proposed changes. It records the next node it selected along with the state update. A worker can resume an interrupted run using the [execution history and recovery procedure](engineering-history.md#execution-history-and-recovery). The review endpoint accepts decisions only for a published human review.
 
 ```mermaid
 sequenceDiagram

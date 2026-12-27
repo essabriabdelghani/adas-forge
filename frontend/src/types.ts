@@ -10,9 +10,31 @@ export interface Requirement {
   verification: 'test' | 'simulation' | 'analysis' | 'inspection'; rationale: string; status: 'draft' | 'approved' | 'edited'
 }
 export interface RunEvent { seq: number; ts: number; type: string; agent: string | null; message: string; data: Record<string, any> }
-export type RunStatus = 'running' | 'waiting_review' | 'completed' | 'invalid_model' | 'failed'
+export type RunStatus = 'running' | 'interrupted' | 'waiting_review' | 'completed' | 'invalid_model' | 'failed'
 export interface PendingReview { gate_id: number; revision: number; blockers: string[]; kind: string; requirements: Requirement[]; issues: Issue[]; reasons: string[]; verification: Verification | null; adversary: WorstCase[] }
+export interface ExecutionError { category: string; message: string; transient: boolean }
+export interface NodeExecution {
+  id: number; run_id: string; step: number; node: string; agent: string; attempt: number; revision: number
+  started_at: number; finished_at: number | null; duration_ms: number | null; status: string
+  input_valid: boolean | null; output_valid: boolean | null; validation: string | null
+  next_node: string | null; error: ExecutionError | null
+  data_refs: {
+    dataset?: string | null; memory_ids?: string[]; evidence_ids?: Record<string, number>
+    state_sha256?: string; model_call?: { provider: string; model: string; task: string }
+  } | null
+}
+export interface ExecutionLog {
+  run_id: string; status: RunStatus; durable: boolean; recoveries: number
+  recovery_blocker: string | null; executions: NodeExecution[]
+}
+export interface DatasetContext {
+  status: string; note: string; fingerprint: string | null; files: Record<string, string>; labels: number
+  collision_ids: string[]; normal_ids: string[]
+  evaluations: { file: string; anticipated_ids: string[]; missed_ids: string[]; normal_alarm_ids: string[]
+    median_lead_s: number | null; collision_off_window: number }[]
+}
 export interface Snapshot {
+  error?: ExecutionError | string; dataset?: DatasetContext; recoveries?: number
   revision: number; blockers: string[]; approval?: { reviewer: string; revision: number; time: number; review_id: number }
   id: string; title: string; status: RunStatus; model?: SystemModel; model_issues: Issue[]
   requirements: Requirement[]; validation_issues: Issue[]; trace: { source_id: string; target_id: string; relation: string }[]

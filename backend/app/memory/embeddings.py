@@ -40,7 +40,7 @@ class LiteLLMEmbedder:
     def embed(self, texts: list[str]) -> list[list[float]]:
         import litellm
 
-        resp = litellm.embedding(model=self.model, input=texts)
+        resp = litellm.embedding(model=self.model, input=texts, timeout=30, num_retries=0)
         return [d["embedding"] for d in resp.data]
 
 

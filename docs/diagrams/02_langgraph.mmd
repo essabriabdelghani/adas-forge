@@ -2,7 +2,8 @@ stateDiagram-v2
   [*] --> parse
   parse --> check_model
   check_model --> [*]: invalid model
-  check_model --> retrieve_memory: valid model
+  check_model --> load_dataset: valid model
+  load_dataset --> retrieve_memory: context recorded
   retrieve_memory --> draft_requirements
   draft_requirements --> validate: save generated revision
   validate --> draft_requirements: errors and retries available

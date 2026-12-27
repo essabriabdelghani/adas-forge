@@ -8,6 +8,7 @@ import uuid
 from contextlib import closing, contextmanager
 from pathlib import Path
 
+from app.executions import ExecutionLog
 from app.domain.revisions import changes
 from app.domain.simulation import SimResult
 
@@ -24,7 +25,7 @@ def _json(value) -> str:
     return json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
-class EngineeringStore:
+class EngineeringStore(ExecutionLog):
     def __init__(self, path: Path):
         self.path = path
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -54,6 +55,7 @@ class EngineeringStore:
                     simulator TEXT NOT NULL, outcome TEXT NOT NULL, payload TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS simulations_by_time ON simulations(executed_at DESC);
             """)
+            self.init_log(db)
 
     def save_simulations(self, results: list[SimResult]) -> list[dict]:
         """Keep execution metadata out of deterministic solver and approval comparisons."""
@@ -92,35 +94,41 @@ class EngineeringStore:
         with self._connection() as db:
             db.execute("INSERT INTO runs(id,title,source,created_at,status,snapshot) VALUES(?,?,?,?,?,?)",
                        (rid, title, source, snapshot["created_at"], "running", _json(snapshot)))
+            return self.acquire(db, rid)
 
-    def snapshot(self, rid: str) -> dict:
+    def snapshot(self, rid: str, *, include_executions: bool = False) -> dict:
         with self._connection() as db:
-            row = db.execute("SELECT status,snapshot FROM runs WHERE id=?", (rid,)).fetchone()
-        if not row:
-            raise RunNotFound(rid)
-        snap = json.loads(row["snapshot"])
-        snap["status"] = row["status"]
-        if row["status"] != "waiting_review":
-            snap["pending_review"] = None
-        return snap
+            db.execute("BEGIN")
+            row = db.execute("""SELECT s.status,r.snapshot,s.recoveries FROM runs r
+                                JOIN run_status s ON r.id=s.id WHERE r.id=?""", (rid,)).fetchone()
+            if not row:
+                raise RunNotFound(rid)
+            snap = json.loads(row["snapshot"])
+            snap["status"] = row["status"]
+            snap["recoveries"] = row["recoveries"]
+            if row["status"] != "waiting_review":
+                snap["pending_review"] = None
+            if include_executions:
+                snap["executions"] = self.executions(rid, db, outputs=False)
+            return snap
 
     def list_runs(self) -> list[dict]:
         with self._connection() as db:
             return [dict(row) for row in db.execute(
-                "SELECT id,title,created_at,status,revision FROM runs ORDER BY created_at DESC LIMIT 100")]
+                "SELECT * FROM run_status ORDER BY created_at DESC LIMIT 100")]
 
     def revision(self, rid: str, revision: int, origin: str, provenance: dict, requirements: list[dict]):
-        with self._connection() as db:
+        with self.evidence_connection() as db:
             db.execute("INSERT INTO revisions VALUES(?,?,?,?,?,?)",
                        (rid, revision, time.time(), origin, _json(provenance), _json(requirements)))
 
     def record(self, rid: str, revision: int, stage: str, payload: dict):
-        with self._connection() as db:
+        with self.evidence_connection() as db:
             row = db.execute("INSERT INTO evidence(run_id,revision,created_at,stage,payload) VALUES(?,?,?,?,?)",
                              (rid, revision, time.time(), stage, _json(payload)))
             return row.lastrowid
 
-    def claim(self, rid: str, decision: dict) -> int:
+    def claim(self, rid: str, decision: dict, *, owner: str | None = None) -> int:
         """Exactly one reviewer can resume a given pending revision, even across workers."""
         with self._connection() as db:
             changed = db.execute("UPDATE runs SET status='running' WHERE id=? AND status='waiting_review' AND revision=?",
@@ -135,12 +143,14 @@ class EngineeringStore:
                                 VALUES(?,?,?,?,?,?,?)""",
                              (rid, decision["revision"], time.time(), decision["reviewer"],
                               decision["decision"], _json(decision), _json(reviewed)))
+            self.acquire(db, rid, owner)
             return row.lastrowid
 
-    def finish(self, rid: str, snapshot: dict, review_id: int | None):
+    def finish(self, rid: str, snapshot: dict, review_id: int | None, *, recovered: bool = False):
         """Publish a stable snapshot and its decision outcome in a single transaction."""
         status, revision = snapshot["status"], snapshot["revision"]
         with self._connection() as db:
+            self.renew(db, rid)
             if status == "completed" and review_id is None:
                 raise RunConflict("Missing human approval.")
             if review_id is not None:
@@ -186,6 +196,10 @@ class EngineeringStore:
                                 (status, revision, _json(snapshot), rid))
             if result.rowcount != 1:
                 raise RunConflict("Run state has changed.")
+            if status == "failed":
+                self.lifecycle(db, rid, "failed", snapshot.get("error"))
+            elif recovered:
+                self.lifecycle(db, rid, "recovered")
 
     def history(self, rid: str) -> dict:
         with self._connection() as db:
@@ -194,7 +208,11 @@ class EngineeringStore:
             if not row:
                 raise RunNotFound(rid)
             data = dict(row)
+            current = db.execute("SELECT status,recoveries FROM run_status WHERE id=?", (rid,)).fetchone()
+            data.update(dict(current))
+            data["executions"] = self.executions(rid, db)
             data["snapshot"] = json.loads(data["snapshot"])
+            data["snapshot"]["recoveries"] = data["recoveries"]
             data["snapshot"]["status"] = data["status"]
             if data["status"] != "waiting_review":
                 data["snapshot"]["pending_review"] = None

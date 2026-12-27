@@ -109,7 +109,7 @@ def main() -> int:
     print(f"{len(picked)} clips à télécharger ({sum(p['label'] for p in picked)} positifs).")
     for i, p in enumerate(picked, 1):
         local = hf_hub_download(a.repo, p["path"], repo_type="dataset", local_dir=out)
-        p["local"] = str(Path(local).relative_to(out)) if Path(local).is_relative_to(out) else str(local)
+        p["local"] = Path(local).resolve().relative_to(out.resolve()).as_posix()
         print(f"  [{i}/{len(picked)}] {p['id']} ({'collision' if p['label'] else 'normal'}) {Path(local).stat().st_size / 1e6:.0f} Mo")
     sel = out / "selection.csv"
     with open(sel, "w", encoding="utf-8", newline="") as fh:
