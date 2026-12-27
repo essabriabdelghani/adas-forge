@@ -93,17 +93,47 @@ export interface RiskMap {
   critical_gaps: { ego_kph: number; min_safe_gap_m: number | null; ideal_gap_m: number }[]
 }
 
-export interface VideoDetection { label: string; score: number; x: number; y: number; w: number; h: number }
+export interface VideoDetection { label: string; score: number; x: number; y: number; w: number; h: number; track_id: number | null }
 export type AebState = 'clear' | 'warning' | 'braking'
-export interface VideoFrame { t: number; detections: VideoDetection[]; lead: number | null; distance_m: number | null; closing_mps: number | null; ttc_s: number | null; state: AebState }
-export interface VideoParams { ego_speed_kph: number; fov_deg: number; lane_mode: 'ego' | 'any'; quality: 'fast' | 'accurate'; detector: DetectorName; closing_offset_kph: number; ttc_threshold_s: number; sensor_latency_s: number; actuation_delay_s: number; brake_decel_mps2: number }
+export interface VideoFrame { t: number; frame: number | null; track_id: number | null; detections: VideoDetection[]; lead: number | null; distance_m: number | null; closing_mps: number | null; ttc_s: number | null; state: AebState }
+export interface VideoParams {
+  ego_speed_kph: number; fov_deg: number; lane_mode: 'ego' | 'any'; quality: 'fast' | 'accurate'
+  detector: DetectorName; closing_offset_kph: number; ttc_threshold_s: number; sensor_latency_s: number
+  actuation_delay_s: number; brake_decel_mps2: number; sample_fps?: number; confidence?: number
+  confirm_frames?: number; run_id?: string; revision?: number
+}
+export interface NexarClip { clip_id: string; label: number; alert_s: number | null; event_s: number | null }
+export interface VideoRecord {
+  id: string; status: 'queued' | 'running' | 'done' | 'failed' | 'interrupted'
+  filename: string; created_at: number; revision: number | null; run_id: string | null
+}
+export interface RoadEvent {
+  id: string; kind: string; track_id: number; label: string; start_s: number; end_s: number
+  anchor_s: number; anchor_frame: number; scenario_id: string | null; confidence: string
+  evidence: string; uncertainty: string; match: string; simulation_note: string
+  assessments: Record<string, { status: string; reason: string }>
+  requirements: {req_id: string; uid: string; version: number; outcome: string; reason: string}[]
+  simulation: {
+    simulation: { simulator: string; outcome: Outcome; scenario: Scenario; metrics: SimMetrics }
+    initial_gap_m: number; obstacle_kph: number; predicted_braking_s: number | null
+    replay_braking_s: number | null; difference_s: number | null; impact_speed_kph: number
+  } | null
+}
 export interface VideoSummary {
   frames_analyzed: number; frames_with_target: number; frames_with_detections: number; labels: Record<string, number>; min_ttc_s: number | null; first_brake_s: number | null
   distance_at_brake_m: number | null; ttc_at_brake_s: number | null; notes: string[]
   what_if: { simulation?: { outcome: Outcome; passed: boolean }; initial_gap_m: number; ego_kph: number; obstacle_kph: number; collided: boolean; impact_speed_kph: number; min_ttc_s: number; without_aeb: { collided: boolean; impact_speed_kph: number } } | null
 }
 export interface VideoResult {
-  id: string; status: 'queued' | 'running' | 'done' | 'failed'; progress: number; error: string | null; filename: string
+  id: string; status: VideoRecord['status']; progress: number; error: string | null; filename: string
+  video_sha256: string | null; dataset: NexarClip | null; model_info: { id?: string; confidence?: number }
+  processing: { nominal_sample_fps?: number; truncated?: boolean }
+  revision_ref: { run_id: string; revision: number; status_at_start: string; requirements: Requirement[] } | null
+  events: RoadEvent[]
+  validation: {
+    detections?: number; tracks?: number; internal_missing_samples?: number; excluded?: string
+    nexar?: { anticipated: boolean; false_alarms: number; lead_time_s: number | null } | null
+  }
   fps: number; duration_s: number; width: number; height: number; params: VideoParams; frames: VideoFrame[]; summary: VideoSummary | null
 }
 
@@ -120,5 +150,5 @@ export interface EngineeringHistory {
 }
 
 export type DetectorName = 'yolox_nano' | 'yolox_tiny' | 'yolox_s' | 'yolox_m'
-export interface DetectorInfo { name: DetectorName; label: string; size_mb: number; map_coco: number; ms_per_image: number | null; map50: number | null; recall: number | null; precision: number | null }
-export interface Detectors { models: DetectorInfo[]; benchmark: { dataset: string; images: number; instances: number; cpu_cores: number } | null }
+export interface DetectorInfo { name: DetectorName; label: string; local: boolean; size_mb: number; map_coco: number; ms_per_image: number | null; map50: number | null; recall: number | null; precision: number | null }
+export interface Detectors { models: DetectorInfo[]; allow_download: boolean; benchmark: { dataset: string; images: number; instances: number; cpu_cores: number } | null }

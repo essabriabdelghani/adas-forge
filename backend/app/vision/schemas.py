@@ -3,20 +3,44 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+RoadLabel = Literal["person", "bicycle", "car", "motorcycle", "bus", "truck"]
 
 
 class Detection(BaseModel):
-    label: str
-    score: float
-    x: float  # coin haut-gauche
-    y: float
-    w: float
-    h: float
+    model_config = ConfigDict(allow_inf_nan=False, revalidate_instances="always")
+    label: RoadLabel
+    score: float = Field(ge=0, le=1)
+    x: float = Field(gt=-1, lt=1)
+    y: float = Field(gt=-1, lt=1)
+    clipped: bool = False
+    w: float = Field(gt=0, le=1)
+    h: float = Field(gt=0, le=1)
+    frame: int | None = Field(None, ge=0)
+    t: float | None = Field(None, ge=0)
+    model_id: str | None = None
+    inference: Literal["ok"] = "ok"
+    track_id: int | None = None
+
+    @model_validator(mode="after")
+    def inside_frame(self):
+        right, bottom = self.x + self.w, self.y + self.h
+        if right <= 0 or bottom <= 0:
+            raise ValueError("Box outside image")
+        if self.x < 0 or self.y < 0 or right > 1 or bottom > 1:
+            self.clipped = True
+            self.x, self.y = max(0., self.x), max(0., self.y)
+            self.w, self.h = min(1., right) - self.x, min(1., bottom) - self.y
+        return self
 
 
 class VideoFrame(BaseModel):
-    t: float
+    t: float = Field(ge=0, allow_inf_nan=False)
+    frame: int | None = Field(None, ge=0)
+    inference: Literal["ok"] = "ok"
+    track_id: int | None = None
+    visual_closing_mps: float | None = None
     detections: list[Detection] = Field(default_factory=list)
     lead: int | None = None  # index dans `detections` du véhicule cible
     distance_m: float | None = None
@@ -26,6 +50,20 @@ class VideoFrame(BaseModel):
 
 
 class VideoParams(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False, extra="forbid")
+    sample_fps: float | None = Field(None, ge=1, le=30)
+    confidence: float | None = Field(None, ge=0.05, le=0.95)
+    classes: list[RoadLabel] | None = Field(None, min_length=1, max_length=6)
+    run_id: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
+    revision: int | None = Field(None, ge=1)
+
+    @model_validator(mode="after")
+    def linked_revision(self):
+        if (self.run_id is None) != (self.revision is None):
+            raise ValueError("Specify both run and revision")
+        if self.classes and len(set(self.classes)) != len(self.classes):
+            raise ValueError("Duplicate road class")
+        return self
     ego_speed_kph: float = Field(50, ge=5, le=160)
     fov_deg: float = Field(90, ge=40, le=160)  # champ de vision horizontal de la caméra
     lane_mode: Literal["ego", "any"] = "ego"  # ego = seulement la voie du véhicule ; any = le véhicule le plus proche devant
@@ -48,13 +86,74 @@ class VideoSummary(BaseModel):
     first_brake_s: float | None
     distance_at_brake_m: float | None
     ttc_at_brake_s: float | None
-    what_if: dict | None = None  # résultat du simulateur physique à partir des conditions mesurées
+    what_if: dict | None = None  # first eligible sensitivity case, never measured ground truth
     notes: list[str] = Field(default_factory=list)
+
+
+class Track(BaseModel):
+    id: int
+    label: RoadLabel
+    first: int
+    last: int
+    start_s: float
+    end_s: float
+    hits: int
+    missed_samples: int
+    mean_score: float
+    termination: Literal["lost", "end"]
+
+
+class RequirementLink(BaseModel):
+    req_id: str
+    uid: str
+    version: int
+    reason: str
+    outcome: Literal["not_verifiable", "human_review"]
+
+
+class CaseAssessment(BaseModel):
+    status: Literal["candidate", "mismatch", "insufficient_evidence"]
+    reason: str
+
+
+class RoadEvent(BaseModel):
+    id: str
+    kind: Literal["approach", "frontal_risk", "person_entering_path", "possible_lead_braking", "steady_gap"]
+    track_id: int
+    label: RoadLabel
+    frames: list[int]
+    start_s: float
+    end_s: float
+    anchor_s: float
+    anchor_frame: int
+    evidence: str
+    scenario_id: str | None
+    assessments: dict[str, CaseAssessment] = Field(default_factory=dict)
+    estimated_closure_mps: float | None = None
+    estimated_min_ttc_s: float | None = None
+    match: str
+    confidence: Literal["low", "moderate"]
+    uncertainty: str
+    requirements: list[RequirementLink] = Field(default_factory=list)
+    simulation: dict | None = None
+    simulation_note: str
 
 
 class VideoResult(BaseModel):
     id: str
-    status: Literal["queued", "running", "done", "failed"] = "queued"
+    status: Literal["queued", "running", "done", "failed", "interrupted"] = "queued"
+    schema_version: str = "legacy"
+    created_at: float | None = None
+    started_at: float | None = None
+    finished_at: float | None = None
+    video_sha256: str | None = None
+    dataset: dict | None = None
+    model_info: dict = Field(default_factory=dict)
+    processing: dict = Field(default_factory=dict)
+    revision_ref: dict | None = None
+    tracks: list[Track] = Field(default_factory=list)
+    events: list[RoadEvent] = Field(default_factory=list)
+    validation: dict = Field(default_factory=dict)
     progress: float = 0.0
     error: str | None = None
     filename: str = ""

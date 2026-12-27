@@ -37,7 +37,7 @@ def build_container(settings: Settings | None = None, llm: LLMClient | None = No
     bus = EventBus()
     history = EngineeringStore(Path(s.data_dir) / "engineering.db")
     graph = build_graph(llm, memory, bus, make_checkpointer(s), s, history)
-    return Container(s, llm, memory, bus, RunService(graph, bus, history, memory, s), VideoService(s))
+    return Container(s, llm, memory, bus, RunService(graph, bus, history, memory, s), VideoService(s, history=history))
 
 
 def get_container() -> Container:

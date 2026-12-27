@@ -21,10 +21,38 @@ python scripts/fetch_dataset.py coco128                      # labelled images
 python scripts/benchmark_detectors.py                        # rewrites app/vision/benchmark_results.json
 python scripts/fetch_dataset.py commons --query "dashcam"    # free videos + licence manifest
 pip install huggingface_hub && python scripts/download_nexar_sample.py --pos 20 --neg 10
-python scripts/evaluate_nexar.py --detector yolox_s --fov 120
+python scripts/evaluate_nexar.py --detector yolox_tiny --fov 120 --out evaluations/standalone
 ```
 
-The Nexar camera field of view is not known here: run several values and report which one you used.
+The Nexar camera field of view is unknown. Record any assumed value. The standalone scorer requires a new output directory outside the input archive and uses local weights. Its default replay settings differ from the revision-bound evaluation below.
+
+## Road video evaluation
+
+From `backend`, use one command below. When a previous run is available, pass it as a read-only source. The output directory must be new. The input directory contains `models/yolox_tiny.onnx` and the complete `nexar` archive.
+
+```powershell
+python scripts/validate_road_video.py --data data --fps 5 --resume .pytest_cache/p04-nexar --out evaluations/review-copy
+python scripts/validate_road_video.py --data data --fps 5 --out evaluations/fresh-run
+```
+
+The first command checks the model, selection, clip hashes, settings, sampled frames, stored revision, tracking counts and replay results. It performs inference only for missing clip files. Inconsistent evidence stops the run. The second command creates an isolated offline AEB draft and evaluates the selection from scratch. Neither command submits a review. Keep the original checkpoint databases with the original run. The copied engineering store in a resumed evaluation supports evidence inspection only.
+
+Each clip JSON includes timing, detections, tracks, estimates, event frames, scenario assessments, requirement links and any eligible simulation. `report.json` aggregates the selection. `events.csv` provides a flat event index. Treat the output directory as local data. Keep it separate from the input archive. See the [acceptance report](p04-acceptance.md) for exact parameters and results.
+
+### Video API
+
+| Method and route | Purpose |
+|---|---|
+| `GET /api/detectors` | Local availability, download policy, nominal analysis rates and the historical benchmark |
+| `GET /api/video/nexar` | Indexed clip IDs, labels and annotation times |
+| `POST /api/video/nexar/{clip_id}` | Start using a JSON `VideoParams` body. The server selects the path and labels. |
+| `POST /api/video` | Start an upload with form parameters and repeated `classes` fields if filtering |
+| `GET /api/video` | Latest 50 analyses |
+| `GET /api/video/{id}` | Poll progress or retrieve the complete evidence JSON |
+| `GET /api/video/{id}/file` | Replay the source after an identity check |
+| `POST /api/video/{id}/interrupt` | Stop an active job. A late worker cannot replace its terminal state. |
+
+Supply both `run_id` and `revision` and the matching controller settings to link a published AEB revision. The API also accepts unlinked analyses. Uploaded videos receive no Nexar labels. A partial clip or a replay with a nonzero speed offset gets no Nexar score. The tracker keeps one identity per detection and allows up to two missing samples. Video history stays separate from verification, reviews and approval evidence.
 
 ## Nexar context in requirements runs
 

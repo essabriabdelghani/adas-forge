@@ -9,6 +9,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 from app.executions import ExecutionLog
+from app.vision.history import VideoHistory, SCHEMA as VIDEO_SCHEMA
 from app.domain.revisions import changes
 from app.domain.simulation import SimResult
 
@@ -25,7 +26,7 @@ def _json(value) -> str:
     return json.dumps(value, ensure_ascii=False, allow_nan=False)
 
 
-class EngineeringStore(ExecutionLog):
+class EngineeringStore(ExecutionLog, VideoHistory):
     def __init__(self, path: Path):
         self.path = path
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -56,6 +57,7 @@ class EngineeringStore(ExecutionLog):
                 CREATE INDEX IF NOT EXISTS simulations_by_time ON simulations(executed_at DESC);
             """)
             self.init_log(db)
+            db.executescript(VIDEO_SCHEMA)
 
     def save_simulations(self, results: list[SimResult]) -> list[dict]:
         """Keep execution metadata out of deterministic solver and approval comparisons."""
@@ -211,6 +213,7 @@ class EngineeringStore(ExecutionLog):
             current = db.execute("SELECT status,recoveries FROM run_status WHERE id=?", (rid,)).fetchone()
             data.update(dict(current))
             data["executions"] = self.executions(rid, db)
+            data["videos"] = self.revision_videos(db, rid)
             data["snapshot"] = json.loads(data["snapshot"])
             data["snapshot"]["recoveries"] = data["recoveries"]
             data["snapshot"]["status"] = data["status"]

@@ -12,7 +12,8 @@ export function VideoChart({ frames, duration, title, unit, yMax, valueOf, thres
   const x = (t: number) => L + (t / Math.max(duration, 0.1)) * (W - L - R)
   const y = (v: number) => H - B - (Math.min(v, yMax) / yMax) * (H - T - B)
   let d = '', pen = false
-  frames.forEach((f) => {
+  frames.forEach((f, i) => {
+    if (i > 0 && f.track_id !== frames[i - 1].track_id) pen = false
     const v = valueOf(f)
     if (v === null) { pen = false; return }
     d += `${pen ? 'L' : 'M'}${x(f.t).toFixed(1)},${y(v).toFixed(1)} `

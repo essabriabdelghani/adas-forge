@@ -1,5 +1,7 @@
 import type { ExecutionLog, SimulationPreview, SimulationRecord, EngineeringHistory, RunSummary, Decision, Example, Health, Issue, MemoryItem, Policy, RiskMap, Scenario, SimResult, Snapshot, SystemModel, VideoParams, VideoResult, Detectors } from './types'
 
+import type { NexarClip, VideoRecord } from './types'
+
 export const API = import.meta.env.VITE_API_URL ?? ''
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
@@ -46,6 +48,11 @@ export const api = {
     return (await res.json()) as { video_id: string }
   },
   detectors: () => call<Detectors>('/detectors'),
+  recentVideos: () => call<VideoRecord[]>('/video'),
+  nexarClips: () => call<NexarClip[]>('/video/nexar'),
+  analyzeNexar: (id: string, p: VideoParams) => call<{ video_id: string }>(`/video/nexar/${id}`, post(p)),
+  interruptVideo: (id: string) => call<{ ok: boolean }>(`/video/${id}/interrupt`, post({})),
+  videoEvidence: (id: string) => `${API}/api/video/${id}`,
   getVideo: (id: string) => call<VideoResult>(`/video/${id}`),
   videoUrl: (id: string) => `${API}/api/video/${id}/file`,
   memory: (kind?: string) => call<MemoryItem[]>(`/memory${kind ? `?kind=${kind}` : ''}`),

@@ -41,9 +41,10 @@ class Settings(BaseSettings):
     # --- Pipeline ---
     max_validation_attempts: int = Field(3, ge=1, le=10)
     # --- Simulation par vidéo (vision) ---
-    vision_conf: float = 0.35
-    video_max_seconds: int = 60
-    video_max_mb: int = 300
+    vision_conf: float = Field(0.35, ge=0.05, le=0.95)
+    vision_allow_download: bool = False
+    video_max_seconds: int = Field(60, ge=1, le=3600)
+    video_max_mb: int = Field(300, ge=1)
 
     hitl_policy: Literal["conditional", "always"] = "conditional"  # conditional | always
     hitl_min_asil: str = "C"  # seuil d'escalade vers l'humain

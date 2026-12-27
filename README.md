@@ -57,7 +57,9 @@ For AEB diagrams the workflow looks for [local Nexar evaluations](docs/detectors
 
 ## Video replay (real footage)
 
-Open **Video replay**, drop an MP4 filmed from a car with a vehicle ahead, and analyse it. The first analysis downloads a 20 MB YOLOX-tiny model (needs internet once). The AEB logic runs on the measured distance and closing speed with the parameters verified from your requirements, and the video plays with the overlay. Free clips: https://mixkit.co/free-stock-video/highway/
+Open **Video replay** and choose an indexed Nexar clip or upload a forward-facing video. Install local YOLOX Tiny weights at `models/yolox_tiny.onnx` under the dataset or application data directory. Downloads are disabled by default. Use a published AEB revision to associate the replay with specific requirement versions. The replay shows sampled detections and conditional estimates. Its event comparisons and longitudinal simulations require human interpretation.
+
+See the [P0.4 evaluation and limitations](docs/p04-acceptance.md) and [local evaluation commands](docs/detectors-and-data.md#road-video-evaluation).
 
 ## Where is each step?
 
@@ -93,7 +95,7 @@ Architecture diagrams (context, state machine, HITL sequence, memory, data model
 - Requirement values are read with regular expressions. When one is missing the simulator uses a default, flags it as *assumed* and asks the human.
 - The adversary is a seeded random search on a 1D model: it finds weaknesses, it does not prove their absence.
 - The SysML v2 export is generated deterministically and its syntax is not validated by a SysML tool.
-- Video replay uses one camera and typical vehicle widths: distances can be off by 20 to 30 %, the ego speed is typed in, and the what-if speed offset is an assumption, not a measurement.
+- Video replay assumes object widths, camera field of view and ego speed. Distance and TTC errors are unknown. The optional speed offset affects replay only.
 - Not implemented yet: scenario and code agents, authentication, deployment.
 
 ## API at a glance

@@ -1,6 +1,7 @@
-"""Détecteur d'objets YOLOX (ONNX, CPU) : léger, sans PyTorch. Modèle téléchargé au premier usage."""
+"""YOLOX object detection on CPU with local ONNX weights."""
 from __future__ import annotations
 
+import hashlib
 import urllib.request
 from pathlib import Path
 from typing import Protocol
@@ -55,11 +56,26 @@ class YoloxDetector:
     def __init__(self, model_path: Path, conf: float = 0.35, nms: float = 0.45):
         import onnxruntime as ort
 
-        self.sess = ort.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
+        if not model_path.is_file():
+            raise FileNotFoundError("Missing ONNX weights")
+        if not 0 < conf < 1 or not 0 < nms < 1:
+            raise ValueError("Invalid detection thresholds")
+        raw = model_path.read_bytes()
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 2
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        self.sess = ort.InferenceSession(raw, sess_options=options, providers=["CPUExecutionProvider"])
         inp = self.sess.get_inputs()[0]
+        if len(inp.shape) != 4 or inp.shape[:2] != [1, 3] or inp.type != "tensor(float)":
+            raise ValueError("Unsupported YOLOX input")
         self.input_name, self.size = inp.name, (int(inp.shape[2]), int(inp.shape[3]))
         self.grids, self.strides = _grids(self.size)
         self.conf, self.nms = conf, nms
+        digest = hashlib.sha256(raw).hexdigest()
+        self.info = {"name": model_path.stem, "version": digest, "id": f"{model_path.stem}@{digest}",
+                     "runtime": ort.__version__, "provider": self.sess.get_providers()[0],
+                     "input": inp.shape, "nms_iou": nms, "confidence": conf, "classes": list(REAL_WIDTH_M),
+                     "preprocessing": "BGR float32 CHW, aspect fit, top-left, pad 114"}
 
     def detect(self, frame: np.ndarray) -> list[Detection]:
         h, w = frame.shape[:2]
@@ -67,9 +83,17 @@ class YoloxDetector:
         resized = cv2.resize(frame, (int(w * r), int(h * r)), interpolation=cv2.INTER_LINEAR)
         canvas = np.full((self.size[0], self.size[1], 3), 114, np.uint8)
         canvas[: resized.shape[0], : resized.shape[1]] = resized
-        out = self.sess.run(None, {self.input_name: canvas.transpose(2, 0, 1)[None].astype(np.float32)})[0][0]
+        values = self.sess.run(None, {self.input_name: canvas.transpose(2, 0, 1)[None].astype(np.float32)})
+        if (len(values) != 1 or values[0].shape != (1, len(self.grids), 5 + len(COCO))
+                or not np.isfinite(values[0]).all() or (values[0][:, :, 4:] < 0).any()
+                or (values[0][:, :, 4:] > 1).any()):
+            raise ValueError("Invalid YOLOX output")
+        out = values[0][0]
         out[:, :2] = (out[:, :2] + self.grids) * self.strides
-        out[:, 2:4] = np.exp(out[:, 2:4]) * self.strides
+        with np.errstate(over="raise", invalid="raise"):
+            out[:, 2:4] = np.exp(out[:, 2:4]) * self.strides
+        if not np.isfinite(out[:, :4]).all() or (out[:, 2:4] <= 0).any():
+            raise ValueError("Invalid YOLOX geometry")
         scores = out[:, 4:5] * out[:, 5:]
         cls = scores.argmax(1)
         conf = scores[np.arange(len(cls)), cls]
@@ -78,13 +102,20 @@ class YoloxDetector:
             return []
         o, cls, conf = out[keep], cls[keep], conf[keep]
         boxes = np.stack([(o[:, 0] - o[:, 2] / 2) / r, (o[:, 1] - o[:, 3] / 2) / r, o[:, 2] / r, o[:, 3] / r], 1)
-        idx = cv2.dnn.NMSBoxes(boxes.tolist(), conf.tolist(), self.conf, self.nms)
+        # Suppression within a class keeps a rider and a bicycle independently visible.
+        idx = []
+        for label in np.unique(cls):
+            subset = np.flatnonzero(cls == label)
+            keep = cv2.dnn.NMSBoxes(boxes[subset].tolist(), conf[subset].tolist(), self.conf, self.nms)
+            idx.extend(subset[int(i)] for i in np.array(keep).flatten())
         dets = []
-        for i in np.array(idx).flatten():
+        for i in sorted(idx, key=lambda i: -conf[i]):
             x, y, bw, bh = boxes[i]
             x0, y0 = max(0.0, x), max(0.0, y)
             x1, y1 = min(float(w), x + bw), min(float(h), y + bh)
             if x1 - x0 < 2 or y1 - y0 < 2:
                 continue
-            dets.append(Detection(label=COCO[int(cls[i])], score=round(float(conf[i]), 3), x=x0 / w, y=y0 / h, w=(x1 - x0) / w, h=(y1 - y0) / h))
+            dets.append(Detection(label=COCO[int(cls[i])], score=float(conf[i]), x=x0 / w, y=y0 / h,
+                                  clipped=x < 0 or y < 0 or x + bw > w or y + bh > h,
+                                  w=(x1 - x0) / w, h=(y1 - y0) / h))
         return dets

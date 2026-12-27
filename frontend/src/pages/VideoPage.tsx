@@ -1,16 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { VideoChart } from '../components/VideoChart'
+import { VideoEvidence } from '../components/VideoEvidence'
 import { DetectorPicker } from '../components/DetectorPicker'
 import { Card, Stat } from '../components/ui/Card'
 import { Icon } from '../components/ui/Icon'
 import { Segmented } from '../components/ui/Segmented'
 import type { Run } from '../lib/nav'
-import type { AebState, VideoFrame, VideoParams, VideoResult, DetectorName } from '../types'
+import type { AebState, VideoFrame, VideoParams, VideoResult, DetectorName, VideoRecord, NexarClip } from '../types'
 
 const DEFAULT_AEB = { ttc_threshold_s: 1.6, sensor_latency_s: 0.1, actuation_delay_s: 0.15, brake_decel_mps2: 8 }
 const COLOR: Record<AebState, string> = { clear: '#3DD6A0', warning: '#F2A516', braking: '#FF5A47' }
-const LABEL: Record<AebState, string> = { clear: 'AEB: clear', warning: 'AEB: warning', braking: 'AEB: BRAKING' }
+const LABEL: Record<AebState, string> = { clear: 'Replay · clear', warning: 'Replay · warning', braking: 'Replay · braking' }
+const estimateTtc = (s: number) => s >= 30 ? '≥30 s' : `${s.toFixed(1)} s`
 const SOURCES = [
   { label: 'Point of view on a highway, cars ahead (page)', href: 'https://mixkit.co/free-stock-video/point-of-view-traveling-slowly-down-a-highway-21572/' },
   { label: 'Quick test: same clip, direct 360p MP4', href: 'https://assets.mixkit.co/videos/21572/21572-360.mp4' },
@@ -41,13 +43,14 @@ function Player({ id, result }: { id: string; result: VideoResult }) {
         if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr) }
         const g = c.getContext('2d')!
         g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h)
-        const f = frameAt(result.frames, v.currentTime)
+        const f = v.currentTime < result.duration_s ? frameAt(result.frames, v.currentTime) : null
         if (f) {
           f.detections.forEach((d, i) => {
             const lead = i === f.lead, col = lead ? COLOR[f.state] : 'rgba(255,255,255,.75)'
             g.lineWidth = lead ? 3 : 1.5; g.strokeStyle = col
             g.strokeRect(d.x * w, d.y * h, d.w * w, d.h * h)
-            const text = lead && f.distance_m !== null ? `${d.label} ${f.distance_m.toFixed(0)} m${f.ttc_s !== null ? ` · TTC ${f.ttc_s.toFixed(1)} s` : ''}` : d.label
+            const name = `${d.label}${d.track_id ? ' #' + d.track_id : ''} · ${Math.round(d.score * 100)}%`
+            const text = lead && f.distance_m !== null ? `${name} ≈${f.distance_m.toFixed(0)} m${f.ttc_s !== null ? ` · TTC ${estimateTtc(f.ttc_s)}` : ''}` : name
             g.font = '600 12px system-ui, sans-serif'
             const tw = g.measureText(text).width + 10
             g.fillStyle = lead ? col : 'rgba(0,0,0,.55)'; g.fillRect(d.x * w, Math.max(0, d.y * h - 18), tw, 18)
@@ -70,7 +73,7 @@ function Player({ id, result }: { id: string; result: VideoResult }) {
   }, [result])
 
   const seek = (t: number) => { if (video.current) { video.current.currentTime = t; setNow(t) } }
-  const cur = frameAt(result.frames, now)
+  const cur = now < result.duration_s ? frameAt(result.frames, now) : null
   const dur = Math.max(result.duration_s, result.frames[result.frames.length - 1]?.t ?? 1)
   return (
     <div className="space-y-4">
@@ -80,16 +83,18 @@ function Player({ id, result }: { id: string; result: VideoResult }) {
       </div>
       <p className="text-xs text-cockpit-dim">If the video stays black, your browser cannot decode this file: re-encode it as H.264 MP4 or WebM.</p>
       <div className="grid gap-4 lg:grid-cols-2">
-        <VideoChart frames={result.frames} duration={dur} title="Time-to-collision" unit="s" yMax={6} threshold={result.params.ttc_threshold_s} valueOf={(f) => f.ttc_s} now={now} onSeek={seek} />
-        <VideoChart frames={result.frames} duration={dur} title="Distance to the vehicle ahead" unit="m" yMax={60} valueOf={(f) => f.distance_m} now={now} onSeek={seek} />
+        <VideoChart frames={result.frames} duration={dur} title="Estimated TTC" unit="s" yMax={6} threshold={result.params.ttc_threshold_s} valueOf={(f) => f.ttc_s} now={now} onSeek={seek} />
+        <VideoChart frames={result.frames} duration={dur} title="Estimated target distance" unit="m" yMax={60} valueOf={(f) => f.distance_m} now={now} onSeek={seek} />
       </div>
-      {cur && <p className="readout rounded-lg bg-cockpit-2 px-3 py-2 text-sm text-cockpit-text">At {now.toFixed(1)} s: {cur.distance_m !== null ? `${cur.distance_m.toFixed(1)} m ahead` : 'no vehicle ahead'}{cur.ttc_s !== null ? `, time-to-collision ${cur.ttc_s.toFixed(1)} s` : ''}.</p>}
+      {cur && <p className="readout rounded-lg bg-cockpit-2 px-3 py-2 text-sm text-cockpit-text">Sample at {cur.t.toFixed(2)} s · {cur.distance_m !== null ? `estimated gap ${cur.distance_m.toFixed(1)} m` : 'gap unavailable'} · {cur.ttc_s !== null ? `estimated TTC ${estimateTtc(cur.ttc_s)}` : 'TTC unavailable'}</p>}
+      <VideoEvidence result={result} onSeek={seek} />
     </div>
   )
 }
 
 export function VideoPage({ run }: { run: Run }) {
-  const verified = run.snap?.verification?.params
+  const snap = run.snap
+  const verified = snap && ['waiting_review', 'completed'].includes(snap.status) ? snap.verification?.params : null
   const [useVerified, setUseVerified] = useState(true)
   const [file, setFile] = useState<File | null>(null)
   const [ego, setEgo] = useState(50), [fov, setFov] = useState(90), [offset, setOffset] = useState(0)
@@ -98,8 +103,23 @@ export function VideoPage({ run }: { run: Run }) {
   const [result, setResult] = useState<VideoResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [drag, setDrag] = useState(false)
+  const [clip, setClip] = useState('')
+  const [clips, setClips] = useState<NexarClip[]>([])
+  const [history, setHistory] = useState<VideoRecord[]>([])
+  const [fps, setFps] = useState(5), [confidence, setConfidence] = useState(.35), [confirm, setConfirm] = useState(3)
+  const [submitting, setSubmitting] = useState(false)
   const aeb = useMemo(() => (verified && useVerified ? { ...DEFAULT_AEB, ...verified } : DEFAULT_AEB), [verified, useVerified])
-  const busy = !!videoId && (!result || result.status === 'queued' || result.status === 'running')
+  const busy = submitting || (!!videoId && (!result || result.status === 'queued' || result.status === 'running'))
+
+  useEffect(() => {
+    api.nexarClips().then(setClips).catch(e => setError(e.message))
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    api.recentVideos().then(rows => { if (active) setHistory(rows) }).catch(e => { if (active) setError(e.message) })
+    return () => { active = false }
+  }, [result?.status])
 
   useEffect(() => {
     if (!videoId) return
@@ -109,19 +129,24 @@ export function VideoPage({ run }: { run: Run }) {
         const r = await api.getVideo(videoId)
         if (stop) return
         setResult(r)
-        if (r.status === 'failed') setError(r.error ?? 'The analysis failed.')
+        if (r.status === 'failed' || r.status === 'interrupted') setError(r.error ?? 'The analysis stopped.')
         if (r.status === 'queued' || r.status === 'running') setTimeout(tick, 700)
-      } catch (e) { if (!stop) setError((e as Error).message) }
+      } catch (e) { if (!stop) { setError((e as Error).message); setVideoId(null); setResult(null) } }
     }
     void tick()
     return () => { stop = true }
   }, [videoId])
 
   const start = async () => {
-    if (!file) return
+    if ((!file && !clip) || busy) return
+    setSubmitting(true)
     setError(null); setResult(null); setVideoId(null)
-    const p: VideoParams = { ego_speed_kph: ego, fov_deg: fov, lane_mode: lane, quality: 'fast', detector, closing_offset_kph: offset, ...aeb }
-    try { setVideoId((await api.uploadVideo(file, p)).video_id) } catch (e) { setError((e as Error).message) }
+    const p: VideoParams = { ego_speed_kph: ego, fov_deg: fov, lane_mode: lane, quality: 'fast', detector,
+      closing_offset_kph: offset, sample_fps: fps, confidence, confirm_frames: confirm, ...aeb,
+      ...(snap && verified && useVerified ? { run_id: snap.id, revision: snap.revision } : {}) }
+    try { setVideoId((await (clip ? api.analyzeNexar(clip, p) : api.uploadVideo(file!, p))).video_id) }
+    catch (e) { setError((e as Error).message) }
+    finally { setSubmitting(false) }
   }
   const done = result?.status === 'done' && videoId
   const s = result?.summary
@@ -131,7 +156,24 @@ export function VideoPage({ run }: { run: Run }) {
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
         <Card title={<StepTitle n={1} text="Get some footage" />} icon="film">
           <div className="space-y-3 p-5 text-sm">
-            <p>Use a clip filmed <strong>through the windscreen</strong>, where a vehicle drives ahead of the camera. A view of the dashboard or the cabin shows no road, so nothing can be detected. Free-to-use examples (Mixkit licence, check its terms):</p>
+            {!!history.length && <label className="block font-semibold">Saved analyses
+              <select className="mt-1 w-full" disabled={busy} value={videoId ?? ''} onChange={e => {
+                setError(null); setResult(null); setVideoId(e.target.value || null)
+              }}>
+                <option value="">Open a previous result</option>
+                {history.map(h => <option key={h.id} value={h.id}>{h.filename} · {h.status} · {new Date(h.created_at * 1000).toLocaleString()}{h.revision ? ` · r${h.revision}` : ''}</option>)}
+              </select>
+            </label>}
+            {!!clips.length && <label className="block font-semibold">Local Nexar selection
+              <select className="mt-1 w-full" value={clip} onChange={e => {
+                setClip(e.target.value); setFile(null)
+                if (e.target.value) { setFov(120); setFps(5); setOffset(0) }
+              }}>
+                <option value="">Use an upload</option>
+                {clips.map(c => <option key={c.clip_id} value={c.clip_id}>{c.clip_id} · {c.label ? 'collision or near collision' : 'normal'}</option>)}
+              </select>
+            </label>}
+            <p>Choose forward-facing footage with a visible road. For an example, check the Mixkit licence before use.</p>
             <div className="flex flex-wrap gap-2">
               {SOURCES.map((x) => <a key={x.href} href={x.href} target="_blank" rel="noreferrer" className="btn-quiet !py-1.5">{x.label} <Icon name="arrow" /></a>)}
             </div>
@@ -141,6 +183,7 @@ export function VideoPage({ run }: { run: Run }) {
 
         <Card title={<StepTitle n={2} text="Set the scenario" />} icon="car">
           <div className="space-y-4 p-5">
+            {clip ? <p className="rounded-lg bg-mist px-3 py-2 text-sm">Nexar {clip} · The field of view and speed are assumptions. The original file stays in the archive.</p> :
             <label onDragOver={(e) => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)}
               onDrop={(e) => { e.preventDefault(); setDrag(false); const f = e.dataTransfer.files[0]; if (f) setFile(f) }}
               className={`flex cursor-pointer flex-col items-center gap-1.5 rounded-xl border-2 border-dashed px-4 py-7 text-center transition-colors ${drag ? 'border-trace bg-code-soft' : file ? 'border-pass/50 bg-passsoft/50' : 'border-rule bg-white/60 hover:border-graphite'}`}>
@@ -148,7 +191,7 @@ export function VideoPage({ run }: { run: Run }) {
               <span className={`grid h-10 w-10 place-items-center rounded-full ${file ? 'bg-pass text-white' : 'bg-mist text-graphite'}`}><Icon name={file ? 'check' : 'download'} /></span>
               <span className="font-display font-bold">{file ? file.name : 'Drop a video here or click to choose'}</span>
               <span className="text-xs text-graphite">{file ? `${(file.size / 1048576).toFixed(1)} MB` : 'MP4 (H.264) or WebM'}</span>
-            </label>
+            </label>}
             <div className="grid gap-3 sm:grid-cols-3">
               <label className="text-sm"><span className="mb-1 block font-semibold">Ego speed (km/h)</span><input type="number" min={5} max={160} value={ego} onChange={(e) => setEgo(Number(e.target.value))} className="w-full" /></label>
               <label className="text-sm"><span className="mb-1 block font-semibold">Camera field of view (°)</span><input type="number" min={40} max={160} value={fov} onChange={(e) => setFov(Number(e.target.value))} className="w-full" /></label>
@@ -159,8 +202,12 @@ export function VideoPage({ run }: { run: Run }) {
                 <Segmented<'ego' | 'any'> label="Lane" value={lane} onChange={setLane} options={[{ value: 'ego', label: 'My lane only' }, { value: 'any', label: 'Nearest ahead' }]} /></div>
             </div>
             <DetectorPicker value={detector} onChange={setDetector} />
-            <p className="text-xs text-graphite">Nothing found? Choose “Nearest ahead” and “Small” or “Medium”: they help with clips where cars are small, far, or in the next lane.</p>
-            <p className="text-xs text-graphite">“What-if” adds speed relative to the vehicle ahead, to answer: <em>what would the AEB have done if we were driving that much faster?</em> Leave it at 0 for the footage as it is.</p>
+            <div className="grid gap-3 text-sm sm:grid-cols-3">
+              <label>Samples/s<input className="mt-1 w-full" type="number" min={1} max={30} value={fps} onChange={e => setFps(+e.target.value)} /></label>
+              <label>Confidence threshold<input className="mt-1 w-full" type="number" min={.05} max={.95} step={.05} value={confidence} onChange={e => setConfidence(+e.target.value)} /></label>
+              <label>Confirmations<input className="mt-1 w-full" type="number" min={1} max={10} value={confirm} onChange={e => setConfirm(+e.target.value)} /></label>
+            </div>
+            <p className="text-xs text-graphite">Extra speed changes the replay controller only. Scoring requires the full clip and zero offset.</p>
             <div className="border-t border-rule pt-3 text-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-semibold">AEB parameters</span>
@@ -172,7 +219,8 @@ export function VideoPage({ run }: { run: Run }) {
                 <span className="chip">actuation {aeb.actuation_delay_s} s</span><span className="chip">decel {aeb.brake_decel_mps2} m/s²</span>
               </div>
             </div>
-            <button className="btn-primary w-full" disabled={!file || busy} onClick={start}>{busy ? 'Analysing…' : <>Analyse the video <Icon name="play" /></>}</button>
+            <button className="btn-primary w-full" disabled={(!file && !clip) || busy} onClick={start}>{busy ? 'Analysing…' : <>Analyse the video <Icon name="play" /></>}</button>
+            {busy && videoId && <button className="btn-quiet" onClick={() => api.interruptVideo(videoId).catch(e => setError(e.message))}>Stop analysis</button>}
             {busy && (
               <div role="progressbar" aria-valuenow={Math.round((result?.progress ?? 0) * 100)} className="h-2 overflow-hidden rounded-full bg-mist">
                 <div className="h-full rounded-full bg-gradient-to-r from-code to-radar transition-all" style={{ width: `${Math.max(4, Math.round((result?.progress ?? 0) * 100))}%` }} />
@@ -185,12 +233,17 @@ export function VideoPage({ run }: { run: Run }) {
 
       {done && result && s && (
         <>
+          <p className="rounded-xl border border-signal/60 bg-signalsoft p-3 text-sm">
+            {result.processing.truncated && 'Partial clip. '}Distances and TTC use assumed object widths and camera geometry.
+            Brake requests are replay predictions. The first eligible simulation uses an estimated gap and assumed ego speed.
+            Video evidence cannot approve requirements.
+          </p>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <Stat icon="eye" label="Vehicle ahead seen" value={`${Math.round((s.frames_with_target / Math.max(s.frames_analyzed, 1)) * 100)}%`} hint={`${s.frames_with_target} of ${s.frames_analyzed} frames${Object.keys(s.labels).length ? ` · detected: ${Object.entries(s.labels).map(([k, n]) => `${k} ×${n}`).join(', ')}` : ' · nothing detected'}`} />
-            <Stat icon="clock" label="Minimum time-to-collision" value={s.min_ttc_s !== null ? `${s.min_ttc_s.toFixed(1)} s` : '–'} tone={s.min_ttc_s !== null && s.min_ttc_s < result.params.ttc_threshold_s ? 'fail' : 'ink'} />
-            <Stat icon="zap" label="First braking request" value={s.first_brake_s !== null ? `${s.first_brake_s.toFixed(1)} s` : 'None'} tone={s.first_brake_s !== null ? 'signal' : 'pass'}
-              hint={s.first_brake_s === null ? 'No brake request was recorded' : s.distance_at_brake_m !== null ? `at ${s.distance_at_brake_m.toFixed(0)} m, TTC ${s.ttc_at_brake_s?.toFixed(1)} s` : 'Braking was requested'} />
-            <Stat icon="gauge" label="Physics check" value={s.what_if?.simulation?.outcome === 'horizon' ? 'Inconclusive' : s.what_if ? (s.what_if.collided ? `Impact ${s.what_if.impact_speed_kph.toFixed(0)} km/h` : 'No collision') : '–'} tone={s.what_if?.simulation?.outcome === 'horizon' ? 'signal' : s.what_if ? (s.what_if.collided ? 'fail' : 'pass') : 'ink'}
+            <Stat icon="eye" label="Samples with a target" value={`${Math.round((s.frames_with_target / Math.max(s.frames_analyzed, 1)) * 100)}%`} hint={`${s.frames_with_target} of ${s.frames_analyzed} frames${Object.keys(s.labels).length ? ` · ${Object.entries(s.labels).map(([k, n]) => `${k} ×${n}`).join(', ')}` : ' · nothing detected'}`} />
+            <Stat icon="clock" label="Minimum estimated TTC" value={s.min_ttc_s !== null ? estimateTtc(s.min_ttc_s) : '–'} tone={s.min_ttc_s !== null && s.min_ttc_s < result.params.ttc_threshold_s ? 'fail' : 'ink'} />
+            <Stat icon="zap" label="First replay brake request" value={s.first_brake_s !== null ? `${s.first_brake_s.toFixed(1)} s` : 'None'} tone={s.first_brake_s !== null ? 'signal' : 'ink'}
+              hint={s.first_brake_s === null ? 'No request in this replay' : s.distance_at_brake_m !== null ? `trigger sample ≈${s.distance_at_brake_m.toFixed(0)} m, TTC ${s.ttc_at_brake_s?.toFixed(1)} s` : 'Replay requested braking'} />
+            <Stat icon="gauge" label="First simulated case" value={s.what_if?.simulation?.outcome === 'horizon' ? 'Inconclusive' : s.what_if ? (s.what_if.collided ? `Impact ${s.what_if.impact_speed_kph.toFixed(0)} km/h` : 'No collision') : '–'} tone={s.what_if?.simulation?.outcome === 'horizon' ? 'signal' : s.what_if?.collided ? 'fail' : 'ink'}
               hint={s.what_if ? `from ${s.what_if.initial_gap_m} m, ego ${s.what_if.ego_kph} km/h, vehicle ${s.what_if.obstacle_kph} km/h` : 'Needs a closing vehicle'} />
           </div>
           {s.what_if && s.what_if.simulation?.outcome !== 'horizon' && (
@@ -216,7 +269,6 @@ export function VideoPage({ run }: { run: Run }) {
           )}
           {s.notes.map((n) => <p key={n} className="flex gap-2 rounded-xl border border-signal/60 bg-signalsoft p-3 text-sm"><Icon name="info" className="mt-0.5 h-4 w-4 shrink-0 text-[#9A6500]" />{n}</p>)}
           <section className="cockpit"><p className="flex items-center gap-2 border-b border-cockpit-line px-5 py-3 font-display text-[15px] font-bold text-white"><Icon name="film" className="h-4 w-4 text-radar" />Replay with the AEB overlay<span className="ml-auto flex gap-3 font-sans text-xs font-normal text-cockpit-dim"><span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-[#3DD6A0]" />clear</span><span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-signal" />warning</span><span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-[#FF5A47]" />braking</span></span></p><div className="p-5"><Player id={videoId} result={result} /></div></section>
-          <p className="text-xs text-graphite">Distances come from a single camera and a typical vehicle width: they can be off by 20 to 30 %. The ego speed is the value you entered. This is a demonstration of the logic, not a calibrated measurement.</p>
         </>
       )}
     </div>

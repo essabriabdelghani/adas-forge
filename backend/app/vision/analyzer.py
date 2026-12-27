@@ -1,30 +1,25 @@
-"""Analyse d'une vidéo de conduite : détection → cible dans la voie → distance → vitesse de rapprochement → TTC → décision AEB.
-
-Estimation monoculaire APPROCHÉE : distance = largeur réelle typique × focale / largeur de la boîte (sténopé).
-L'erreur peut atteindre 20 à 30 % selon la caméra et le véhicule : c'est une démonstration, pas une mesure calibrée.
-"""
+"""Streaming video inference. All metric quantities are conditional on monocular assumptions."""
 from __future__ import annotations
 
 import math
 import statistics
+import hashlib
 import time
+from contextlib import closing as release_stream
 from pathlib import Path
 from typing import Callable
 
-import cv2
-import numpy as np
-
-from app.domain.models import Scenario
-from app.judge.aeb_sim import simulate
+from app.vision.frames import samples
+from app.vision.tracking import Tracker, MIN_IOU, MAX_MISSES
+from app.vision.events import events_for
+from app.vision.validation import diagnostics
 from app.vision.controller import run_controller
-from app.vision.metrics import iou
 from app.vision.registry import DETECTORS, resolve
 from app.vision.detector import REAL_WIDTH_M, Detector
 from app.vision.schemas import Detection, VideoFrame, VideoParams, VideoResult, VideoSummary
 
 CORRIDOR = {"ego": 0.2, "any": 0.5}  # demi-largeur (fraction de l'image) de la zone où l'on cherche la cible
 TTC_CAP = 30.0
-SAME_TARGET_IOU = 0.3  # en dessous, la boîte suivie n'est plus le même véhicule
 MAX_BOX_W = 0.6  # une boîte plus large est un capot, un tableau de bord ou un faux positif
 MIN_DISTANCE_M = 2.0  # en dessous, l'estimation n'a pas de sens physique
 
@@ -41,7 +36,7 @@ def select_lead(dets: list[Detection], corridor: float = 0.2) -> int | None:
     """Cible = la plus grande boîte (donc la plus proche) dont le centre est dans la voie et dans la moitié basse de l'image."""
     best, best_w = None, 0.0
     for i, d in enumerate(dets):
-        if d.w <= MAX_BOX_W and abs((d.x + d.w / 2) - 0.5) <= corridor and (d.y + d.h) >= 0.4 and d.w > best_w:
+        if not d.clipped and d.w <= MAX_BOX_W and abs((d.x + d.w / 2) - 0.5) <= corridor and (d.y + d.h) >= 0.4 and d.w > best_w:
             best, best_w = i, d.w
     return best
 
@@ -57,72 +52,96 @@ def closing_speed(track: list[tuple[float, float]], t: float, window: float = 1.
     return None if var == 0 else -sum((x - mt) * (y - md) for x, y in zip(ts, ds)) / var
 
 
+def video_digest(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def analyze_video(path: Path, detector: Detector, params: VideoParams, max_seconds: float = 60,
-                  on_progress: Callable[[float], None] | None = None, video_id: str = "", filename: str = "") -> VideoResult:
-    cap = cv2.VideoCapture(str(path))
-    if not cap.isOpened():
-        raise ValueError("Cannot read this video. Use an H.264 MP4 file.")
-    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
-    width, height = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or int(max_seconds * fps)
-    limit = min(total, int(max_seconds * fps))
-    step = max(1, round(fps / DETECTORS[resolve(params.detector, params.quality)]["analysis_fps"]))
-    # Four observations need three full sampling intervals, even at 29.97 fps.
-    speed_window = max(1.0, 3 * step / fps)
-    corridor = CORRIDOR[params.lane_mode]
+                  on_progress: Callable[[float], None] | None = None, video_id: str = "", filename: str = "",
+                  *, dataset: dict | None = None, digest: str | None = None) -> VideoResult:
+    started = time.time()
+    digest = digest or video_digest(path)
+    if dataset and dataset["sha256"] != digest:
+        raise ValueError("Dataset fingerprint mismatch")
+    model = dict(getattr(detector, "info", {"id": "injected", "name": type(detector).__name__}))
+    rate = params.sample_fps or DETECTORS[resolve(params.detector, params.quality)]["analysis_fps"]
+    meta = {"association_iou": MIN_IOU, "max_misses": MAX_MISSES, "width_priors_m": REAL_WIDTH_M,
+            "assumed": ["horizontal FOV", "ego speed", "class width", "straight image corridor"],
+            "estimated": ["distance_m", "visual_closing_mps", "closing_mps", "ttc_s"],
+            "unavailable": ["calibrated range", "actual brake signal", "lane geometry", "friction"],
+            "ttc_cap_s": TTC_CAP}
+    frames = []
+    distances = []
+    tracker = None
+    previous = None
+    limit = params.confidence if params.confidence is not None else model.get("confidence", 0)
+    if model.get("confidence", 0) > limit:
+        raise ValueError("Detector threshold exceeds requested confidence")
+    model.update(confidence=limit, classes=params.classes or list(REAL_WIDTH_M))
+    with release_stream(samples(path, max_seconds, rate, meta, on_progress)) as stream:
+        for i, t, image in stream:
+            if tracker is None:
+                interval = meta["stride"] / meta["fps"]
+                tracker = Tracker(interval)
+                meta["speed_window_s"] = max(1.0, 3 * interval)
+            outputs = detector.detect(image)
+            if not isinstance(outputs, list) or len(outputs) > 500:
+                raise ValueError("Invalid detector output")
+            dets = [d for raw in outputs if (d := Detection.model_validate(raw)).score >= limit
+                    and d.label in model["classes"]]
+            for d in dets:
+                d.model_id = model["id"]
+            tracker.update(dets, i, t)
+            row = VideoFrame(frame=i, t=t, detections=dets)
+            lead = select_lead(dets, CORRIDOR[params.lane_mode])
+            if lead is not None:
+                d = row.detections[lead]
+                raw = estimate_distance(d.w, meta["width"], params.fov_deg, REAL_WIDTH_M[d.label])
+                if raw >= MIN_DISTANCE_M:
+                    row.lead, row.track_id = lead, d.track_id
+                    if previous != d.track_id or (distances and t - distances[-1][0] > max(1., 1.6 * interval)):
+                        distances.clear()
+                    smooth = raw if not distances else 0.6 * raw + 0.4 * distances[-1][1]
+                    distances.append((t, smooth))
+                    velocity = closing_speed(distances, t, meta["speed_window_s"])
+                    row.distance_m = round(smooth, 3)
+                    if velocity is not None:
+                        row.visual_closing_mps = round(velocity, 4)
+                        row.closing_mps = round(velocity + params.closing_offset_kph / 3.6, 4)
+                        if row.closing_mps > 0.3:
+                            row.ttc_s = round(min(TTC_CAP, smooth / row.closing_mps), 4)
+            previous = row.track_id
+            frames.append(row)
+    result = VideoResult(id=video_id, status="done", schema_version="road-video/v1", progress=1.0,
+                         filename=filename or path.name, fps=meta["fps"], duration_s=meta["duration_s"],
+                         width=meta["width"], height=meta["height"], params=params, frames=frames,
+                         video_sha256=digest, processing=meta, tracks=tracker.tracks,
+                         model_info=model, dataset=dataset, started_at=started, created_at=started)
+    derive_events(result)
+    result.finished_at = time.time()
+    return result
 
-    frames: list[VideoFrame] = []
-    track: list[tuple[float, float]] = []
-    ttcs: list[float | None] = []
-    last_d, last_t, i = None, -9.0, 0
-    last_box: tuple[float, float, float, float] | None = None
-    while i < limit and cap.grab():
-        if i % step == 0:
-            ok, img = cap.retrieve()
-            if ok:
-                t = i / fps
-                dets = detector.detect(img)
-                lead = select_lead(dets, corridor)
-                raw = None
-                if lead is not None:
-                    d = dets[lead]
-                    raw = estimate_distance(d.w, width, params.fov_deg, REAL_WIDTH_M.get(d.label, 1.8))
-                    if raw < MIN_DISTANCE_M:  # estimation absurde : on ignore cette cible
-                        lead, raw = None, None
-                dist = closing = ttc = None
-                if lead is not None and raw is not None:
-                    box = (dets[lead].x, dets[lead].y, dets[lead].w, dets[lead].h)
-                    if t - last_t > 1.0 or (last_box is not None and iou(last_box, box) < SAME_TARGET_IOU):
-                        track.clear()
-                        last_d = None
-                    last_box = box
-                    dist = raw if last_d is None else 0.6 * raw + 0.4 * last_d  # lissage
-                    last_d, last_t = dist, t
-                    track.append((t, dist))
-                    measured = closing_speed(track, t, window=speed_window)
-                    closing = (measured if measured is not None else 0.0) + params.closing_offset_kph / 3.6  # what-if éventuel
-                    if closing > 0.3:
-                        ttc = min(TTC_CAP, dist / closing)
-                elif t - last_t > 1.0:
-                    track.clear()
-                frames.append(VideoFrame(t=round(t, 3), detections=dets, lead=lead, distance_m=None if dist is None else round(dist, 2),
-                                         closing_mps=None if closing is None else round(closing, 2), ttc_s=None if ttc is None else round(ttc, 2)))
-                ttcs.append(ttc)
-        i += 1
-        if on_progress and i % 15 == 0:
-            on_progress(min(0.99, i / max(limit, 1)))
-    cap.release()
 
-    states, first_cmd = run_controller([f.t for f in frames], ttcs, params.ttc_threshold_s, params.sensor_latency_s, params.actuation_delay_s,
-                                       confirm=params.confirm_frames)
-    for f, s in zip(frames, states):
-        f.state = s  # type: ignore[assignment]
-    summary = _summary(frames, params, first_cmd)
-    return VideoResult(id=video_id, status="done", progress=1.0, filename=filename, fps=round(fps, 2), duration_s=round(i / fps, 2),
-                       width=width, height=height, params=params, frames=frames, summary=summary)
+def derive_events(result: VideoResult):
+    """Replay persisted frame evidence without decoding or running the detector again."""
+    frames, params = result.frames, result.params
+    times = [f.t for f in frames]
+    triggers = {}
+    states, cmd = run_controller(times, [f.ttc_s for f in frames], params.ttc_threshold_s, params.sensor_latency_s,
+                                 params.actuation_delay_s, confirm=params.confirm_frames,
+                                 targets=[f.track_id for f in frames], triggers=triggers)
+    for f, state in zip(frames, states):
+        f.state = state
+    result.events = events_for(frames, params, triggers)
+    result.summary = _summary(frames, params, cmd, frames[triggers[cmd]] if cmd is not None else None)
+    result.summary.what_if = next((e.simulation for e in result.events if e.simulation), None)
+    result.validation = diagnostics(result)
+    result.validation["requests"] = [{"at_s": t, "source_frame": frames[i].frame, "track_id": frames[i].track_id}
+                                     for t, i in triggers.items()]
 
 
-def _summary(frames: list[VideoFrame], params: VideoParams, first_cmd: float | None) -> VideoSummary:
+def _summary(frames: list[VideoFrame], params: VideoParams, first_cmd: float | None, at: VideoFrame | None) -> VideoSummary:
     with_target = [f for f in frames if f.lead is not None]
     with_dets = [f for f in frames if f.detections]
     labels: dict[str, int] = {}
@@ -130,9 +149,9 @@ def _summary(frames: list[VideoFrame], params: VideoParams, first_cmd: float | N
         for d in f.detections:
             labels[d.label] = labels.get(d.label, 0) + 1
     ttc_vals = [f.ttc_s for f in frames if f.ttc_s is not None]
-    seen = [f for f in frames if first_cmd is not None and f.t <= first_cmd and f.ttc_s is not None]
-    at = seen[-1] if seen else None  # dernière mesure disponible quand le freinage a été demandé
     notes: list[str] = []
+    if params.closing_offset_kph:
+        notes.append("The offset affects controller replay only. Visual event estimates and simulations exclude it.")
     if not with_target and not with_dets:
         notes.append("No vehicle was detected anywhere in this footage. Cars may be too small or too far (typical of low-resolution clips). Try the Small or Medium detector, "
                      "a higher-resolution clip, or footage where a car is close ahead.")
@@ -143,24 +162,6 @@ def _summary(frames: list[VideoFrame], params: VideoParams, first_cmd: float | N
         notes.append("Vehicles were detected, but too small or too close to the edges to estimate a distance. Try the Small or Medium detector, or a higher-resolution clip.")
     elif not ttc_vals:
         notes.append("No time-to-collision estimate was available. The track may be too short or the target may not be approaching.")
-    what_if = None
-    start = next((f for f in frames if f.distance_m and f.closing_mps and f.closing_mps > 0.5), None)
-    if start:
-        closing_kph = statistics.median([f.closing_mps for f in frames if f.closing_mps and f.closing_mps > 0.5]) * 3.6
-        gap = min(max(start.distance_m, MIN_DISTANCE_M), 300.0)
-        obstacle = min(max(0.0, params.ego_speed_kph - closing_kph), 160.0)
-        try:
-            sc = Scenario(ego_speed_kph=params.ego_speed_kph, obstacle_distance_m=gap, obstacle_speed_kph=obstacle).model_copy(update={
-                "ttc_threshold_s": params.ttc_threshold_s, "sensor_latency_s": params.sensor_latency_s,
-                "actuation_delay_s": params.actuation_delay_s, "brake_decel_mps2": params.brake_decel_mps2})
-            r = simulate(sc, record=False)
-            what_if = {"executed_at": time.time(), "simulation": r.model_dump(mode="json", exclude={"samples"}),
-                       "initial_gap_m": round(gap, 1), "ego_kph": params.ego_speed_kph, "obstacle_kph": round(obstacle, 1),
-                       "collided": r.collided, "impact_speed_kph": r.impact_speed_kph, "min_ttc_s": r.min_ttc_s,
-                       "without_aeb": {"collided": r.metrics.baseline_collision,
-                                       "impact_speed_kph": r.metrics.baseline_impact_kph}}
-        except ValueError:
-            notes.append("The physics check could not be computed from this footage.")
     return VideoSummary(frames_analyzed=len(frames), frames_with_target=len(with_target), frames_with_detections=len(with_dets), labels=labels, min_ttc_s=min(ttc_vals) if ttc_vals else None,
                         first_brake_s=first_cmd, distance_at_brake_m=at.distance_m if at else None, ttc_at_brake_s=at.ttc_s if at else None,
-                        what_if=what_if, notes=notes)
+                        notes=notes)

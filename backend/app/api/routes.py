@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from contextlib import contextmanager
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
@@ -11,6 +12,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from app.deps import Container, get_container
+from app.datasets import DatasetError
 from app.domain.models import Requirement, ReviewDecision, Scenario, SystemModel, VerificationReport
 from app.examples import EXAMPLES
 from app.export.sysml import to_sysml_v2
@@ -250,10 +252,50 @@ def export_trace(run_id: str):
 
 
 # ---------- Simulation par vidéo ----------
+@contextmanager
+def _video_errors():
+    try:
+        yield
+    except VideoNotFound:
+        raise HTTPException(404, "Unknown video or clip") from None
+    except RunNotFound:
+        raise HTTPException(404, "Unknown run") from None
+    except (RunConflict, DatasetError) as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
+@router.get("/video")
+def recent_videos():
+    return c().videos.history.recent_videos()
+
+
+@router.get("/video/nexar")
+def nexar_clips():
+    with _video_errors():
+        return [{key: entry[key] for key in ("clip_id", "label", "alert_s", "event_s")}
+                for entry in c().videos.archive().values()]
+
+
+@router.post("/video/nexar/{clip_id}")
+def analyze_nexar(clip_id: str, params: VideoParams):
+    with _video_errors():
+        return {"video_id": c().videos.start_nexar(clip_id, params)}
+
+
+@router.post("/video/{video_id}/interrupt")
+def interrupt_video(video_id: str):
+    with _video_errors():
+        c().videos.interrupt(video_id)
+        return {"ok": True}
+
+
 @router.post("/video")
 async def upload_video(file: UploadFile = File(...), ego_speed_kph: float = Form(50), fov_deg: float = Form(90),
                        closing_offset_kph: float = Form(0), lane_mode: str = Form("ego"), quality: str = Form("fast"),
                        detector: str = Form(""), confirm_frames: int = Form(3),
+                       sample_fps: float | None = Form(None), confidence: float | None = Form(None),
+                       classes: list[str] | None = Form(None), run_id: str | None = Form(None),
+                       revision: int | None = Form(None),
                        ttc_threshold_s: float = Form(1.6), sensor_latency_s: float = Form(0.1),
                        actuation_delay_s: float = Form(0.15), brake_decel_mps2: float = Form(8.0)):
     import pathlib
@@ -267,40 +309,44 @@ async def upload_video(file: UploadFile = File(...), ego_speed_kph: float = Form
     try:
         params = VideoParams(ego_speed_kph=ego_speed_kph, fov_deg=fov_deg, closing_offset_kph=closing_offset_kph,
                              lane_mode=lane_mode, quality=quality, detector=detector or None,
+                             sample_fps=sample_fps, confidence=confidence, classes=classes,
+                             run_id=run_id, revision=revision,
                              confirm_frames=confirm_frames, ttc_threshold_s=ttc_threshold_s,
                              sensor_latency_s=sensor_latency_s, actuation_delay_s=actuation_delay_s, brake_decel_mps2=brake_decel_mps2)
     except ValidationError as e:
         raise HTTPException(422, e.errors()[0]["msg"])
     vid, folder = k.videos.new_dir()
     dest, size, limit = folder / f"video{ext}", 0, k.settings.video_max_mb * 1024 * 1024
-    with open(dest, "wb") as out:
-        while chunk := await file.read(1024 * 1024):
-            size += len(chunk)
-            if size > limit:
-                out.close()
-                dest.unlink(missing_ok=True)
-                raise HTTPException(413, f"Video too large (limit {k.settings.video_max_mb} MB).")
-            out.write(chunk)
-    k.videos.start(vid, file.filename or dest.name, params)
+    try:
+        with open(dest, "xb") as out:
+            while chunk := await file.read(1024 * 1024):
+                size += len(chunk)
+                if size > limit:
+                    raise HTTPException(413, f"Video too large (limit {k.settings.video_max_mb} MB).")
+                out.write(chunk)
+        if not size:
+            raise HTTPException(422, "Empty video.")
+        with _video_errors():
+            k.videos.start(vid, file.filename or dest.name, params)
+    except Exception:
+        dest.unlink(missing_ok=True)
+        folder.rmdir()
+        raise
     return {"video_id": vid}
 
 
 @router.get("/video/{video_id}")
 def get_video(video_id: str):
-    try:
+    with _video_errors():
         return c().videos.get(video_id)
-    except VideoNotFound:
-        raise HTTPException(404, "Unknown video")
 
 
 @router.get("/video/{video_id}/file")
 def video_file(video_id: str):
     import mimetypes
 
-    try:
+    with _video_errors():
         path = c().videos.video_path(video_id)
-    except VideoNotFound:
-        raise HTTPException(404, "Unknown video")
     return FileResponse(path, media_type=mimetypes.guess_type(path.name)[0] or "video/mp4")
 
 
@@ -314,7 +360,10 @@ def detectors():
     f = pathlib.Path(__file__).resolve().parent.parent / "vision" / "benchmark_results.json"
     bench = json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
     measured = {r["name"]: r for r in bench["results"]} if bench else {}
+    videos = c().videos
     models = [{"name": n, "label": m["label"], "size_mb": m["size_mb"], "map_coco": m["map_coco"],
+               "local": videos.model_path(n).is_file(), "analysis_fps": m["analysis_fps"],
                "ms_per_image": measured.get(n, {}).get("ms_per_image"), "map50": measured.get(n, {}).get("map50"),
                "recall": measured.get(n, {}).get("recall"), "precision": measured.get(n, {}).get("precision")} for n, m in DETECTORS.items()]
-    return {"models": models, "benchmark": bench["meta"] if bench else None}
+    return {"models": models, "benchmark": bench["meta"] if bench else None,
+            "allow_download": videos.s.vision_allow_download}

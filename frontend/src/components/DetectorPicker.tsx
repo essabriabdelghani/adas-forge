@@ -16,10 +16,10 @@ export function DetectorPicker({ value, onChange }: { value: DetectorName; onCha
         {(data?.models.map((m) => m.name) ?? FALLBACK).map((name) => {
           const m = data?.models.find((x) => x.name === name)
           return (
-            <button key={name} type="button" aria-pressed={value === name} onClick={() => onChange(name)}
+            <button key={name} type="button" disabled={!!m && !m.local && !data?.allow_download} aria-pressed={value === name} onClick={() => onChange(name)}
               className={`rounded-lg border-2 p-2 text-left transition-colors ${value === name ? 'border-ink bg-white' : 'border-rule bg-white/60 hover:border-graphite'}`}>
               <span className="block font-display font-bold">{m?.label ?? name}</span>
-              {m && <span className="block text-xs text-graphite">{m.size_mb} MB · {m.ms_per_image !== null ? `${m.ms_per_image} ms` : '–'}<br />mAP50 {m.map50 ?? '–'}</span>}
+              {m && <span className="block text-xs text-graphite">{m.size_mb} MB · {m.local ? 'Local' : data?.allow_download ? 'Download' : 'Unavailable'}<br />mAP50 {m.map50 ?? '–'}</span>}
             </button>
           )
         })}
