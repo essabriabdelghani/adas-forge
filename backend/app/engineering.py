@@ -187,7 +187,8 @@ class EngineeringStore(ExecutionLog, VideoHistory):
                 elif status == "failed":
                     outcome = "failed"
                 else:
-                    outcome = {"edit": "edited", "reject": "rejected", "approve": "blocked"}[row["decision"]]
+                    outcome = {"edit": "edited", "reject": "rejected", "approve": "blocked",
+                               "request_changes": "changes_requested"}[row["decision"]]
                 # On failure the service republishes the old snapshot. Its evidence was
                 # reviewed earlier and cannot be attributed to this unsuccessful attempt.
                 published = status != "failed"

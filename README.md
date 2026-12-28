@@ -49,7 +49,7 @@ For AEB diagrams the workflow looks for [local Nexar evaluations](docs/detectors
 ## Try this 3-minute demo
 
 1. Open the app, keep the **AEB radar + camera fusion** example, click **Generate requirements**. Watch the pipeline: parser, judge, memory, requirements agent, judge again.
-2. The run pauses for review. Enter a reviewer name. Write *"Missing a requirement about false activation of the AEB controller"*, tick *Remember this comment as a rule*, click **Send back to the agent**. The agent redraws with a new requirement.
+2. The run pauses for review. Enter a reviewer name. Write *"Missing a requirement about false activation of the AEB controller"*, tick *Remember as a rule*, click **Reject and send back to the agent**. The agent redraws with a new requirement. For a manual revision, **Request changes** keeps the draft open for editing.
 3. Review the scenario results and individual tests. Save any edits, wait for the new checks, then enter your name and approve the exact revision. Download the full evidence from Traceability.
 4. Generate again: the rule is recalled from long-term memory (see *Long-term memory* tab) and the false-activation requirement appears **without any comment**.
 5. Pick **Incomplete model (judge demo)**: the judge refuses to start the agents and lists the structural errors.
@@ -59,7 +59,9 @@ For AEB diagrams the workflow looks for [local Nexar evaluations](docs/detectors
 
 Open **Video replay** and choose an indexed Nexar clip or upload a forward-facing video. Install local YOLOX Tiny weights at `models/yolox_tiny.onnx` under the dataset or application data directory. Downloads are disabled by default. Use a published AEB revision to associate the replay with specific requirement versions. The replay shows sampled detections and conditional estimates. Its event comparisons and longitudinal simulations require human interpretation.
 
-See the [P0.4 evaluation and limitations](docs/p04-acceptance.md) and [local evaluation commands](docs/detectors-and-data.md#road-video-evaluation).
+See the [P0.4.1 final review and read-only viewer](docs/p04_1-final-review.md), [P0.4 baseline](docs/p04-acceptance.md) and [local evaluation commands](docs/detectors-and-data.md#road-video-evaluation). The experiment deferred some replay requests and left timely anticipation at 3 of 20 positive clips. Standard replay keeps the original controller. Human review is pending.
+
+The [P0.4.2 optical replay](docs/p04_2-optimization-report.md) reached 8/20 timely onsets and alarms on 2/10 normal clips in the development-selected configuration. Positive off-window onsets increased to 11. The [acceptance decision](docs/p04_2-acceptance.md) remains on hold. This experiment runs separately from standard video analysis.
 
 ## Where is each step?
 

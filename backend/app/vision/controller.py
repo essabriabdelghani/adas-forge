@@ -1,11 +1,14 @@
 """Logique AEB rejouée sur une série de TTC mesurés (même principe que le simulateur : latence capteur + délai d'actuation)."""
 from __future__ import annotations
 
+from collections.abc import Callable
+
 
 def run_controller(times: list[float], ttcs: list[float | None], threshold: float, latency: float, act_delay: float,
                    warn_factor: float = 1.6, confirm: int = 1,
                    targets: list[int | None] | None = None,
-                   triggers: dict[float, int] | None = None) -> tuple[list[str], float | None]:
+                   triggers: dict[float, int] | None = None,
+                   defer: Callable[[float, int], bool] | None = None) -> tuple[list[str], float | None]:
     """Retourne l'état à chaque instant (clear / warning / braking) et l'instant de la première demande de freinage."""
     states: list[str] = []
     cmd_t: float | None = None
@@ -22,7 +25,7 @@ def run_controller(times: list[float], ttcs: list[float | None], threshold: floa
             seen = ttcs[next_sample]
             below = below + 1 if seen is not None and seen < threshold else 0
             next_sample += 1
-        if cmd_t is None and below >= confirm:
+        if cmd_t is None and below >= confirm and not (defer and defer(t, next_sample - 1)):
             cmd_t = t
             if triggers is not None:
                 triggers[t] = next_sample - 1  # index of the last delayed reading used

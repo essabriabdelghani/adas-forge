@@ -49,7 +49,11 @@ export function RevisionHistory({ run }: { run: Run }) {
             </summary>
             <div className="mt-3 space-y-3">
               {rev.reviews.map((r) => <p key={r.id} className="rounded bg-mist p-2">
-                <strong>{r.reviewer}</strong> · {r.decision} · {r.outcome} {r.request.feedback && ' — ' + r.request.feedback}
+                <strong>{r.reviewer}</strong> · {r.decision.replace(/_/g, ' ')} · {r.outcome.replace(/_/g, ' ')} {r.request.feedback && ' — ' + r.request.feedback}
+                <span className="block text-xs text-graphite">Submitted <time dateTime={new Date(r.created_at * 1000).toISOString()}>{new Date(r.created_at * 1000).toLocaleString()}</time>
+                  {r.finished_at && <> · Finished <time dateTime={new Date(r.finished_at * 1000).toISOString()}>{new Date(r.finished_at * 1000).toLocaleString()}</time></>}
+                  {r.resulting_revision != null && <> · Resulting revision {r.resulting_revision}</>}
+                </span>
                 <span className="block text-xs text-graphite">Reviewed evidence {Object.values(r.reviewed_evidence).map((id) => '#' + id).join(', ')}</span>
                 {r.final_evidence && <span className="block text-xs text-graphite">Resulting evidence {Object.values(r.final_evidence).map((id) => '#' + id).join(', ')}</span>}
               </p>)}

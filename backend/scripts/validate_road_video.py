@@ -70,7 +70,8 @@ def main():
     params = VideoParams(run_id=rid, revision=snap["revision"], sample_fps=args.fps, detector="yolox_tiny",
                          fov_deg=120, **snap["verification"]["params"])
     context = revision_context(history, params)
-    prior = verify_summary(source, clips, detector.info, params, inventory.fingerprint) if source else {}
+    prior = verify_summary(source, clips, detector.info, params, inventory.fingerprint,
+                           standard_resume=True) if source else {}
     rows, results, reused = [], [], []
     for key, entry in clips.items():
         path = root / "nexar" / entry["file"]

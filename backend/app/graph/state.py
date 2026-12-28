@@ -4,12 +4,14 @@ from typing import Any, Literal
 
 from typing_extensions import TypedDict
 
+from app.domain.models import ReviewAction
+
 
 class DecisionRef(TypedDict):
     review_id: int
     revision: int
     gate_id: int
-    decision: Literal["approve", "edit", "reject"]
+    decision: ReviewAction
 
 
 class ValidationCheck(TypedDict):

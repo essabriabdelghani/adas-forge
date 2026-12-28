@@ -4,7 +4,7 @@ import type { VideoResult } from '../types'
 const time = (s: number | null) => s === null ? 'unavailable' : `${s.toFixed(2)} s`
 const readable = (label: string) => label.replace(/_/g, ' ')
 
-export function VideoEvidence({ result, onSeek }: { result: VideoResult; onSeek: (t: number) => void }) {
+export function VideoEvidence({ result, onSeek }: { result: VideoResult; onSeek?: (t: number) => void }) {
   const { revision_ref: ref, dataset, validation, model_info, processing, events, params } = result
   const score = validation.nexar
   if (!result.video_sha256) return <p className="text-sm text-cockpit-dim">Legacy analysis. No stored source hash or event provenance.</p>
@@ -15,6 +15,7 @@ export function VideoEvidence({ result, onSeek }: { result: VideoResult; onSeek:
         <a className="text-radar underline" href={api.videoEvidence(result.id)} download={`analysis-${result.id}.json`}>Download evidence</a>
       </div>
       <p>{validation.detections} detections · {validation.tracks} tracks · {validation.internal_missing_samples} missed samples within tracks · {events.filter(e => e.scenario_id).length} candidate matches</p>
+      {processing.experimental_path_check && <p className="font-semibold text-white">Experimental path check · simulated requests may be deferred. Requires engineering review.</p>}
       <p>{ref ? `Run ${ref.run_id.slice(0, 8)} · revision ${ref.revision} · ${readable(ref.status_at_start)} at analysis start` : 'Unlinked analysis'} · Review only. The approval status is unchanged.</p>
       {dataset && <p>Nexar {dataset.clip_id} · {dataset.label ? `annotated event at ${time(dataset.event_s)}` : 'normal clip'}
         {score && <> · {dataset.label ? (score.anticipated ? `replay lead ${time(score.lead_time_s)}` : 'no timely onset') : 'no annotated event'} · {score.false_alarms} off-window onsets</>}
@@ -28,17 +29,30 @@ export function VideoEvidence({ result, onSeek }: { result: VideoResult; onSeek:
         <p>Trigger below {params.ttc_threshold_s} s · latency {params.sensor_latency_s} s · actuation delay {params.actuation_delay_s} s · deceleration {params.brake_decel_mps2} m/s²</p>
         {ref && <p>Run · {ref.run_id} · revision {ref.revision}</p>}
       </details>
+      {validation.deferred_requests?.map(d => <div key={d.at_s} className="rounded-lg bg-cockpit-2 p-3">
+        <p>Request deferred at {time(d.at_s)} · track #{d.track_id} · {d.reason}</p>
+        {onSeek ? <button type="button" onClick={() => onSeek(d.source_s)} className="text-radar underline">
+          Inspect source at {time(d.source_s)} · frames {d.frames.join(', ')}
+        </button> : <p>Source at {time(d.source_s)} · frames {d.frames.join(', ')}</p>}
+      </div>)}
       {!events.length && <p>No qualifying event or matching scenario. Road safety remains unassessed.</p>}
       {events.map(e => {
         const sim = e.simulation
         return (
           <details className="rounded-lg border border-cockpit-line p-3" key={e.id}>
             <summary className="cursor-pointer text-white">
-              {e.id} · {time(e.start_s)}–{time(e.end_s)} · {readable(e.kind)} · {e.label} #{e.track_id} · <span className="text-radar">{e.scenario_id ?? 'No matching scenario'}</span>
+              {e.id} · {time(e.start_s)}–{time(e.end_s)} · {readable(e.kind)} · {e.label} #{e.track_id} · <span className="text-radar">
+                {e.match_state ? readable(e.match_state) : e.scenario_id ? 'legacy candidate' : 'legacy unmatched'}
+                {(e.scenario_id || e.proposed_id) && <> · {e.scenario_id ?? e.proposed_id}</>}
+              </span>
             </summary>
             <div className="mt-3 space-y-2">
-              <button type="button" onClick={() => onSeek(e.anchor_s)} className="text-radar underline">Seek to frame {e.anchor_frame} at {time(e.anchor_s)}</button>
+              {onSeek ? <button type="button" onClick={() => onSeek(e.anchor_s)} className="text-radar underline">Seek to frame {e.anchor_frame} at {time(e.anchor_s)}</button>
+                : <p>Anchor frame {e.anchor_frame} at {time(e.anchor_s)}</p>}
               <p>{e.evidence}</p>
+              <p>{e.match}</p>
+              {!e.proposed_id && e.geometry && <p>{e.geometry}</p>}
+              <p className="text-xs text-cockpit-dim break-words">Supporting frames · {e.frames.join(', ')}</p>
               <p className="text-cockpit-dim">{e.confidence} confidence · {e.uncertainty}</p>
               <details>
                 <summary className="cursor-pointer">Scenario comparisons ({Object.keys(e.assessments).length})</summary>
@@ -56,6 +70,7 @@ export function VideoEvidence({ result, onSeek }: { result: VideoResult; onSeek:
               {e.requirements.length === 0 && <p>No applicable requirement link.</p>}
               {e.requirements.map(q => <div key={q.uid} className="border-t border-cockpit-line pt-2 text-xs">
                 <p className="font-semibold text-white">{q.req_id} v{q.version} · {readable(q.outcome)}</p>
+                <p className="break-all text-cockpit-dim">UID · {q.uid}</p>
                 <p>{ref?.requirements.find(r => r.uid === q.uid && r.version === q.version)?.text}</p>
                 <p className="text-cockpit-dim">{q.reason}</p>
               </div>)}

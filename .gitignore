@@ -3,7 +3,13 @@ __pycache__/
 *.pyc
 .env
 backend/data/
-backend/evaluations/
+backend/evaluations/*
+!backend/evaluations/p04_1/
+backend/evaluations/p04_1/*
+!backend/evaluations/p04_1/report.json
+!backend/evaluations/p04_1/comparison.json
+!backend/evaluations/p04_1/events.csv
+!backend/evaluations/p04_1/remediation-log.md
 node_modules/
 frontend/dist/
 .venv/

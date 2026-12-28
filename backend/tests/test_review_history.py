@@ -168,6 +168,48 @@ def test_rejection_survives_redraft_and_restart(tmp_path):
     assert c.runs.history.list_runs()[0]["status"] == "completed"
 
 
+def test_request_changes_holds_draft_across_restart_until_an_actual_edit(tmp_path):
+    settings = Settings(llm_provider="mock", embedding_provider="hash", data_dir=str(tmp_path),
+                        checkpoint_backend="sqlite", _env_file=None)
+    service = build_container(settings).runs
+    rid = service.start(AEB, "Disposable change request")
+    first = wait_status(service, rid, "waiting_review", 30)
+    assert not first["blockers"]
+    comment = "Clarify the controller trigger."
+    for extra in ({"feedback": " "}, {"feedback": comment, "requirements": first["requirements"]}):
+        with pytest.raises(ValueError):
+            service.review(rid, decision(first, "request_changes", **extra))
+    service.review(rid, decision(first, "request_changes", feedback=comment, reviewer="Reviewer B"))
+    held = wait_status(service, rid, "waiting_review", 30)
+    assert held["blockers"] and comment in held["pending_review"]["reasons"]
+    assert held["revision"] == first["revision"] and not held.get("approval")
+    assert held["requirements"] == first["requirements"] and held["verification"] == first["verification"]
+    assert held["evidence_ids"]["gate"] != first["evidence_ids"]["gate"]
+    for stage in ("validation", "verification", "adversary"):
+        assert held["evidence_ids"][stage] == first["evidence_ids"][stage]
+
+    service = build_container(settings).runs
+    assert service.snapshot(rid) == held
+    with pytest.raises(RunConflict):
+        service.review(rid, decision(held))
+    with pytest.raises(RunConflict):
+        service.review(rid, edit_ttc(first, "2.4"))
+    with pytest.raises(ValueError, match="at least one"):
+        service.review(rid, decision(held, "edit", requirements=held["requirements"]))
+    service.review(rid, edit_ttc(held, "2.4"))
+    changed = wait_status(service, rid, "waiting_review", 30)
+    assert changed["revision"] == first["revision"] + 1 and not changed.get("approval")
+    assert not changed["blockers"] and changed["evidence_ids"]["verification"] != held["evidence_ids"]["verification"]
+    revs = service.history.history(rid)["revisions"]
+    request, edit = revs[-2]["reviews"]
+    assert (request["reviewer"], request["decision"], request["outcome"], request["request"]["feedback"]) == (
+        "Reviewer B", "request_changes", "changes_requested", comment)
+    assert request["resulting_revision"] == first["revision"] and request["reviewed_evidence"] == first["evidence_ids"]
+    assert request["final_evidence"] == edit["reviewed_evidence"] == held["evidence_ids"]
+    assert 0 < request["created_at"] <= request["finished_at"] <= edit["created_at"] <= edit["finished_at"]
+    assert edit["outcome"] == "edited" and not revs[-1]["reviews"]
+
+
 def test_invalid_parameters_and_unsupported_diagrams_never_pass(container):
     runs = container.runs
     rid = runs.start(AEB)

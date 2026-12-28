@@ -12,6 +12,7 @@ from typing import Callable
 from app.vision.frames import samples
 from app.vision.tracking import Tracker, MIN_IOU, MAX_MISSES
 from app.vision.events import events_for
+from app.vision.geometry import passing_evidence
 from app.vision.validation import diagnostics
 from app.vision.controller import run_controller
 from app.vision.registry import DETECTORS, resolve
@@ -123,20 +124,40 @@ def analyze_video(path: Path, detector: Detector, params: VideoParams, max_secon
     return result
 
 
-def derive_events(result: VideoResult):
-    """Replay persisted frame evidence without decoding or running the detector again."""
+def derive_events(result: VideoResult, *, experimental_path_check: bool = False):
+    """Replay persisted frames. Only the paired research runner opts into deferrals."""
+    if experimental_path_check:
+        result.processing["experimental_path_check"] = True
+    elif ("baseline_commit" in result.processing or result.processing.get("experimental_path_check")
+          or result.validation.get("deferred_requests")):
+        raise ValueError("Experimental evidence cannot be resumed as a standard replay.")
     frames, params = result.frames, result.params
     times = [f.t for f in frames]
     triggers = {}
+    deferred = []
+
+    def defer(at, index):
+        if params.lane_mode != "ego" or params.closing_offset_kph:
+            return False
+        span = frames[index + 1 - params.confirm_frames:index + 1]
+        evidence = passing_evidence(span, result.processing["stride"])
+        if evidence:
+            deferred.append(dict(evidence, at_s=at))
+        return bool(evidence)
+
     states, cmd = run_controller(times, [f.ttc_s for f in frames], params.ttc_threshold_s, params.sensor_latency_s,
                                  params.actuation_delay_s, confirm=params.confirm_frames,
-                                 targets=[f.track_id for f in frames], triggers=triggers)
+                                 targets=[f.track_id for f in frames], triggers=triggers,
+                                 defer=defer if experimental_path_check else None)
     for f, state in zip(frames, states):
         f.state = state
     result.events = events_for(frames, params, triggers)
     result.summary = _summary(frames, params, cmd, frames[triggers[cmd]] if cmd is not None else None)
     result.summary.what_if = next((e.simulation for e in result.events if e.simulation), None)
     result.validation = diagnostics(result)
+    result.validation["deferred_requests"] = deferred
+    if deferred:
+        result.summary.notes.append("Warning retained during outward motion. Deferred requests are experimental.")
     result.validation["requests"] = [{"at_s": t, "source_frame": frames[i].frame, "track_id": frames[i].track_id}
                                      for t, i in triggers.items()]
 

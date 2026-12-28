@@ -153,7 +153,7 @@ export function ReviewWorkspace({ gateId, revision, blockers, model, requirement
               </div>
             )}
             <label className="block text-sm">
-              <span className="mb-1 block font-semibold">Comment for the agent</span>
+              <span className="mb-1 block font-semibold">Review comment</span>
               <textarea value={feedback} onChange={(e) => setFeedback(e.target.value)} rows={3} className="w-full"
                 placeholder="e.g. Add a requirement about unwanted braking of the AEB controller" />
             </label>
@@ -166,10 +166,14 @@ export function ReviewWorkspace({ gateId, revision, blockers, model, requirement
                 onClick={() => onDecide(changed ? { ...review, decision: 'edit', requirements: draft } : { ...review, decision: 'approve' })}>
                 <Icon name="check" /> {changed ? 'Save edits and rerun checks' : 'Approve revision ' + revision}
               </button>
-              <button className="btn-signal w-full" disabled={invalid || !feedback.trim()} onClick={() => onDecide({ ...review, decision: 'reject' })}>
-                <Icon name="back" /> Send back to the agent
+              <button className="btn-quiet w-full" disabled={invalid || changed || !feedback.trim()} onClick={() => onDecide({ ...review, decision: 'request_changes' })}>
+                Request changes
               </button>
-              <p className="text-xs text-graphite">{changed ? 'Save edits for a new review. Sending back discards local edits.' : 'Approval accepts the wording. Untested requirements remain untested. Add feedback to request a redraft.'}</p>
+              <button className="btn-signal w-full" disabled={invalid || !feedback.trim()} onClick={() => onDecide({ ...review, decision: 'reject' })}>
+                <Icon name="back" /> Reject and send back to the agent
+              </button>
+              <p className="text-xs text-graphite">{changed ? 'Save edits for a new review. Rejection discards local edits.' : 'Request changes to hold this draft for editing. Reject to have the agent write another draft. Both actions need a comment.'}</p>
+              <p className="text-xs text-graphite">Approval covers wording only. Vehicle safety remains unverified.</p>
             </div>
           </div>
         </div>

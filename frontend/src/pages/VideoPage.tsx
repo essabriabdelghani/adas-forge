@@ -45,7 +45,12 @@ function Player({ id, result }: { id: string; result: VideoResult }) {
         g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h)
         const f = v.currentTime < result.duration_s ? frameAt(result.frames, v.currentTime) : null
         if (f) {
-          f.detections.forEach((d, i) => {
+          const labels: { x: number; y: number; width: number }[] = []
+          // Place the selected track first so neighbouring labels cannot obscure its estimates.
+          const indices = f.detections.map((_, i) => i).filter(i => i !== f.lead)
+          if (f.lead !== null) indices.unshift(f.lead)
+          indices.forEach(i => {
+            const d = f.detections[i]
             const lead = i === f.lead, col = lead ? COLOR[f.state] : 'rgba(255,255,255,.75)'
             g.lineWidth = lead ? 3 : 1.5; g.strokeStyle = col
             g.strokeRect(d.x * w, d.y * h, d.w * w, d.h * h)
@@ -53,11 +58,21 @@ function Player({ id, result }: { id: string; result: VideoResult }) {
             const text = lead && f.distance_m !== null ? `${name} ≈${f.distance_m.toFixed(0)} m${f.ttc_s !== null ? ` · TTC ${estimateTtc(f.ttc_s)}` : ''}` : name
             g.font = '600 12px system-ui, sans-serif'
             const tw = g.measureText(text).width + 10
-            g.fillStyle = lead ? col : 'rgba(0,0,0,.55)'; g.fillRect(d.x * w, Math.max(0, d.y * h - 18), tw, 18)
-            g.fillStyle = lead ? '#0A1121' : '#fff'; g.fillText(text, d.x * w + 5, Math.max(12, d.y * h - 5))
+            const left = Math.max(0, Math.min(d.x * w, w - tw))
+            let top = Math.max(0, d.y * h - 18)
+            const overlaps = () => labels.some(l => left < l.x + l.width && left + tw > l.x && Math.abs(top - l.y) < 18)
+            while (top >= 18 && overlaps()) top -= 18
+            if (overlaps()) {
+              top = (d.y + d.h) * h
+              while (top + 18 <= h && overlaps()) top += 18
+            }
+            if (top + 18 > h) return // Keep the box even if there is no free label space.
+            labels.push({ x: left, y: top, width: tw })
+            g.fillStyle = lead ? col : 'rgba(0,0,0,.7)'; g.fillRect(left, top, tw, 18)
+            g.fillStyle = lead ? '#0A1121' : '#fff'; g.fillText(text, left + 5, top + 13)
           })
           g.font = '700 15px system-ui, sans-serif'
-          const label = LABEL[f.state], lw = g.measureText(label).width + 22
+          const label = LABEL[f.state], lw = g.measureText(label).width + 34
           g.fillStyle = 'rgba(10,17,33,.85)'; g.fillRect(12, 12, lw, 30)
           g.fillStyle = COLOR[f.state]; g.beginPath(); g.arc(24, 27, 5, 0, 7); g.fill()
           g.fillStyle = '#fff'; g.fillText(label, 36, 33)
@@ -86,7 +101,7 @@ function Player({ id, result }: { id: string; result: VideoResult }) {
         <VideoChart frames={result.frames} duration={dur} title="Estimated TTC" unit="s" yMax={6} threshold={result.params.ttc_threshold_s} valueOf={(f) => f.ttc_s} now={now} onSeek={seek} />
         <VideoChart frames={result.frames} duration={dur} title="Estimated target distance" unit="m" yMax={60} valueOf={(f) => f.distance_m} now={now} onSeek={seek} />
       </div>
-      {cur && <p className="readout rounded-lg bg-cockpit-2 px-3 py-2 text-sm text-cockpit-text">Sample at {cur.t.toFixed(2)} s · {cur.distance_m !== null ? `estimated gap ${cur.distance_m.toFixed(1)} m` : 'gap unavailable'} · {cur.ttc_s !== null ? `estimated TTC ${estimateTtc(cur.ttc_s)}` : 'TTC unavailable'}</p>}
+      {cur && <p className="readout rounded-lg bg-cockpit-2 px-3 py-2 text-sm text-cockpit-text">Sample at {cur.t.toFixed(2)} s · {cur.track_id != null ? `track #${cur.track_id}` : 'no lead track'} · {cur.distance_m !== null ? `estimated gap ${cur.distance_m.toFixed(1)} m` : 'gap unavailable'} · {cur.ttc_s !== null ? `estimated TTC ${estimateTtc(cur.ttc_s)}` : 'TTC unavailable'}</p>}
       <VideoEvidence result={result} onSeek={seek} />
     </div>
   )

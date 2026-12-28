@@ -13,7 +13,7 @@ from app.config import Settings
 from app.graph.runtime import check_state
 from app.reliability import Failure, classify, guard
 from app.domain.models import Requirement, ReviewDecision
-from app.domain.revisions import assign_identities
+from app.domain.revisions import assign_identities, changes
 from app.engineering import EngineeringStore, RunConflict
 from app.graph.bus import EventBus
 from app.memory.long_term import MemoryStore
@@ -58,8 +58,6 @@ class RunService:
             raise RunConflict("This revision is no longer awaiting review. Reload the run.")
         if d.decision == "approve" and snap["blockers"]:
             raise RunConflict(" ".join(snap["blockers"]))
-        if d.decision == "edit":
-            assign_identities([Requirement(**q) for q in snap["requirements"]], d.requirements, human=True)
         try:
             state = self._checkpoint(run_id)
         except Exception:
@@ -67,6 +65,11 @@ class RunService:
         if (state.values.get("next_node") != "human_review"
                 or self._pending(state) != [snap["pending_review"]]):
             raise RunConflict("The matching execution checkpoint is unavailable.")
+        if d.decision == "edit":
+            proposed = assign_identities([Requirement(**q) for q in snap["requirements"]], d.requirements, human=True)
+            if ((state.values.get("decision") or {}).get("decision") == "request_changes"
+                    and not changes(snap["requirements"], [q.model_dump(mode="json") for q in proposed])):
+                raise ValueError("Change at least one requirement before resubmitting.")
         request = d.model_dump(mode="json")
         owner = uuid.uuid4().hex
         review_id = self.history.claim(run_id, request, owner=owner)

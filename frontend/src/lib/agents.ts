@@ -24,7 +24,7 @@ export const AGENTS: AgentMeta[] = [
   { id: 'verifier', label: 'Verifier', role: 'code', icon: 'gauge', desc: 'Simulates the physics', long: 'Runs the AEB model and checks supported brake request timing requirements.' },
   { id: 'adversary', label: 'Adversary', role: 'code', icon: 'target', desc: 'Hunts for failures', long: 'Samples speed and distance combinations for the ones that break the system.' },
   { id: 'gate', label: 'Gate', role: 'code', icon: 'gate', desc: 'Checks approval conditions', long: 'Every revision needs human approval. Failed checks block approval.' },
-  { id: 'human', label: 'You', role: 'human', icon: 'user', desc: 'Final decision', long: 'Approve, edit, or send the draft back. A comment can become a rule the agents keep forever.' },
+  { id: 'human', label: 'You', role: 'human', icon: 'user', desc: 'Final decision', long: 'Approve wording, edit the draft, request changes or reject it for a redraft. A comment can become a reusable rule.' },
 ]
 
 const SYSTEM: AgentMeta = { id: 'system', label: 'System', role: 'code', icon: 'cpu', desc: 'Orchestrator', long: 'The LangGraph orchestrator.' }

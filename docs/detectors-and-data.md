@@ -39,6 +39,16 @@ The first command checks the model, selection, clip hashes, settings, sampled fr
 
 Each clip JSON includes timing, detections, tracks, estimates, event frames, scenario assessments, requirement links and any eligible simulation. `report.json` aggregates the selection. `events.csv` provides a flat event index. Treat the output directory as local data. Keep it separate from the input archive. See the [acceptance report](p04-acceptance.md) for exact parameters and results.
 
+### Reproduce the P0.4.1 comparison
+
+The [paired experiment](p04_1-acceptance.md) requires the original P0.4 private clip JSONs and `engineering.db` alongside the frozen report and event CSV in `backend/evaluations/p04`. From `backend`, choose a new output directory.
+
+```powershell
+python scripts/remediate_road_video.py --data data --source evaluations/p04 --out evaluations/paired-copy
+```
+
+The runner checks the frozen summary files, review gate and video history. It reproduces the standard requests, states and scores before testing the experimental controller on a copy. Use `comparison.json` to inspect both sets of onsets. Standard `--resume` rejects paired reports and experimental clips. A fresh standard replay uses the current scenario checks, so its event matches can differ from the archived P0.4 matches even when the braking onsets agree. See the [reproduction log](../backend/evaluations/p04_1/remediation-log.md) for the test commands.
+
 ### Video API
 
 | Method and route | Purpose |

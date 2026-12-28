@@ -6,7 +6,7 @@ Open **Traceability → Engineering history** to reopen a recent run. The source
 
 1. Generate a draft. Each generation attempt creates an immutable revision, including drafts returned to the writer for correction.
 2. Inspect the **Review** and **Verification** pages. The first shows blockers, warnings, the individual test status and exploratory failures. The second shows modeled collision outcomes and a separate timing test matrix.
-3. Enter your name. Save edits to create another revision and run checks again. A rejection records feedback against the reviewed revision and requests another draft. A rejection applies to the submitted set as a whole.
+3. Enter your name. **Request changes** records your comment, preserves the current draft and checks, and opens a new gate with approval blocked. Save edits to create another revision and run checks again. **Reject and send back to the agent** rejects the whole submitted set and starts a generated redraft. Rejection discards unsaved local edits.
 4. Approve the exact revision after reviewing its results. The workflow reruns validation, simulation and the exploratory search. Changed evidence requires a fresh decision. A failed or missing mandatory check prevents approval.
 5. Export the approved revision as JSON, SysML text or a Mermaid diagram. The history JSON remains available independently of approval.
 
@@ -66,14 +66,17 @@ An interrupted model call consumes an attempt. Recovery may call the provider ag
 | `GET /api/runs/{id}/history` | Source, snapshot, revisions, diffs, evidence, generation context, decisions and full execution log |
 | `GET /api/runs/{id}/executions` | Status, checkpoint durability, recovery count, recovery blocker and execution rows without state outputs |
 | `POST /api/runs/{id}/recover` | Request recovery of an interrupted SQLite run. No body required. HTTP 409 indicates an ineligible or already claimed run. |
-| `POST /api/runs/{id}/review` | Request an explicit edit, rejection or approval |
+| `POST /api/runs/{id}/review` | Submit an edit, change request, rejection or approval |
 | `GET /api/runs/{id}/export/{sysml or trace}` | Approved artifacts with run and revision references |
 
-A decision uses the current `pending_review.revision` and `pending_review.gate_id`. The gate ID identifies the precise review even when the same text is checked again. For example, if the server returned revision 2 and gate 6, an approval request would be:
+A decision uses the current `pending_review.revision` and `pending_review.gate_id`. The gate ID identifies the precise review even when the same text is checked again. Every decision requires a nonblank reviewer name. Engineering history displays submission and finish times, the outcome, comments, resulting revision and evidence references.
 
-```json
-{"decision":"approve","reviewer":"Engineer A","revision":2,"gate_id":6}
-```
+| Decision | Effect |
+|---|---|
+| `request_changes` | Requires nonblank feedback. Records `changes_requested` against the same revision. The old gate expires. A subsequent edit must change requirement content or membership. A rejection can instead initiate a redraft. |
+| `reject` | Records `rejected` and sends feedback to the writer. A successful redraft returns for a new decision. |
+| `edit` | Records `edited` and checks the replacement set. Approval requires a separate decision. |
+| `approve` | Rechecks the identified revision and evidence. A successful decision approves the wording. Unverified properties and video assumptions remain open. |
 
 Use the real values from the current snapshot. Only `edit` accepts a non-empty `requirements` array. Submit the entire edited set and preserve existing UID and version fields. Omitted rows are removed. A new row needs an unused display ID and no UID. Send optional `feedback` and `save_as_rule` to retain a reusable rule.
 

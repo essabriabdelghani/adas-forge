@@ -78,11 +78,14 @@ class TraceLink(BaseModel):
     relation: Literal["satisfies", "verifies", "derives"]
 
 
+ReviewAction = Literal["approve", "edit", "reject", "request_changes"]
+
+
 class ReviewDecision(BaseModel):
     """Réponse de l'humain au point d'approbation (human-in-the-loop)."""
 
     model_config = ConfigDict(extra="forbid")
-    decision: Literal["approve", "edit", "reject"]
+    decision: ReviewAction
     reviewer: str = Field(min_length=1, max_length=128)
     revision: int = Field(ge=1, strict=True)
     gate_id: int = Field(ge=1, strict=True)
@@ -99,6 +102,8 @@ class ReviewDecision(BaseModel):
 
     @model_validator(mode="after")
     def valid_action(self):
+        if self.decision == "request_changes" and not (self.feedback or "").strip():
+            raise ValueError("Describe the requested changes.")
         if self.decision == "edit" and not self.requirements:
             raise ValueError("An edit requires a non-empty replacement set.")
         if self.decision != "edit" and self.requirements is not None:
