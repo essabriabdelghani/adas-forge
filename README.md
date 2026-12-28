@@ -63,6 +63,8 @@ See the [P0.4.1 final review and read-only viewer](docs/p04_1-final-review.md), 
 
 The [P0.4.2 optical replay](docs/p04_2-optimization-report.md) reached 8/20 timely onsets and alarms on 2/10 normal clips in the development-selected configuration. Positive off-window onsets increased to 11. The [acceptance decision](docs/p04_2-acceptance.md) remains on hold. This experiment runs separately from standard video analysis.
 
+The [P0.4.5 offline experiment](docs/p04_5-acceptance.md) reached 13/20 timely onsets on previously inspected clips, including one onset exactly at the event. One of ten normal clips had an alarm. The [independent event scorer](docs/p04_5-dataset-integration.md#independent-event-ledger-interface) has synthetic tests only. Independent event accuracy and physical stopping performance remain unverified.
+
 ## Where is each step?
 
 | Step | What | Files |

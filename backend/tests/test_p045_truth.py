@@ -85,6 +85,65 @@ def test_wrong_actor_costs_both_and_future_cannot_repair_identity():
     assert run(t, p, m)["identities"]["first"] is None
 
 
+@pytest.mark.parametrize("stream", ["truth", "prediction"])
+@pytest.mark.parametrize("boundary", ["history", "decision"])
+def test_actor_support_requires_both_clock_intervals_inside_history(stream, boundary):
+    t, p, m = fixture()
+    # The inclusive evidence window is [9, 22]. All joins remain unique and within skew.
+    p["episodes"][0]["decision"] = 22
+    m["policy"].update(history_ns=13, skew_ns=4)
+    frames = (t if stream == "truth" else p)["frames"]
+    frame = frames[0 if boundary == "history" else 1]
+    frame["uncertainty"] = min(frame["t"] - 9, 22 - frame["t"])
+    assert run(t, p, m)["confirmed_only"]["tp"] == 1
+
+    frame["uncertainty"] += 1
+    result = run(t, p, m)
+    audit = result["frames"][0 if boundary == "history" else 1]
+    key = "aligned_uncertainty" if stream == "truth" else "uncertainty"
+    assert audit[key] == frame["uncertainty"]
+    assert result["identities"]["first"] is None
+    assert result["pairs"][0]["reason"] == "uncertain_actor"
+    assert result["confirmed_only"]["fp"] == result["confirmed_only"]["fn"] == 1
+    assert result["optimistic_bound"]["tp"] == 1
+
+
+def test_reference_before_history_cannot_supply_an_extra_sample():
+    t, p, m = fixture()
+    m["policy"]["history_ns"] = 14  # First output at 11, reference at 10.
+    assert run(t, p, m)["identities"]["first"] is None
+    m["policy"]["min_samples"] = 1
+    assert run(t, p, m)["identities"]["first"] == "actor"
+
+
+def test_history_stops_at_start_of_reviewed_exposure():
+    t, p, m = fixture()
+    t["start"] = 10
+    t["frames"][0]["uncertainty"] = 1
+    m["policy"]["skew_ns"] = 2
+    assert run(t, p, m)["identities"]["first"] is None
+
+
+def test_boundary_uncertainty_cannot_hide_an_actor_change():
+    t, p, m = fixture()
+    t["frames"][1]["boxes"][0]["actor"] = "other"
+    m["entries"][0]["actors"].append("other")
+    m["policy"].update(min_samples=1, skew_ns=2)
+    p["episodes"][0]["decision"] = 21
+    p["frames"][1]["uncertainty"] = 1
+    assert run(t, p, m)["identities"]["first"] is None
+
+
+def test_later_reference_cannot_repair_an_unmatched_observation():
+    t, p, m = fixture()
+    m["policy"]["min_samples"] = 1
+    p["episodes"][0]["decision"] = 21
+    t["frames"].pop()
+    assert run(t, p, m)["identities"]["first"] is None
+    t["frames"].append(dict(t["frames"][0], t=22))
+    assert run(t, p, m)["identities"]["first"] is None
+
+
 @pytest.mark.parametrize("error", ["class", "extent", "clock", "missing", "switch"])
 def test_no_credit_for_broken_actor_support(error):
     t, p, m = fixture()
@@ -149,11 +208,34 @@ def holdout(m):
     return e
 
 
-@pytest.mark.parametrize("field", ["clip", "video_sha256", "recording", "drive", "incident_group", "actors"])
+@pytest.mark.parametrize("field", ["clip", "recording", "drive", "incident_group", "actors",
+                                   "video_sha256", "truth_sha256", "predictions_sha256"])
 def test_split_leaks_rejected(field):
     t, p, m = fixture()
     holdout(m)[field] = m["entries"][0][field]
     with pytest.raises(ValidationError):
+        run(t, p, m)
+
+
+@pytest.mark.parametrize("role,other", [
+    ("truth_sha256", "predictions_sha256"),
+    ("predictions_sha256", "truth_sha256"),
+    ("truth_sha256", "video_sha256"),
+    ("video_sha256", "predictions_sha256"),
+])
+def test_cross_role_reuse_rejected_before_opening_payloads(tmp_path, role, other):
+    _, _, m = fixture()
+    holdout(m)[role] = m["entries"][0][other]
+    # No ledger files exist. Reject the plan before the first payload read.
+    with pytest.raises(ValidationError, match="Duplicate payload"):
+        evaluate(tmp_path, seal(tmp_path, m))
+
+
+def test_same_entry_cannot_share_truth_and_predictions():
+    t, p, m = fixture()
+    entry = m["entries"][0]
+    entry["truth_sha256"] = entry["predictions_sha256"]
+    with pytest.raises(ValidationError, match="Duplicate payload"):
         run(t, p, m)
 
 

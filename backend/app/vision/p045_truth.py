@@ -62,10 +62,16 @@ class Plan(Record):
     @model_validator(mode="after")
     def disjoint(self):
         groups = {}
-        for key in ("clip", "video_sha256", "recording", "drive", "truth_sha256", "predictions_sha256"):
+        for key in ("clip", "recording", "drive"):
             if len({getattr(e, key) for e in self.entries}) != len(self.entries):
                 raise ValueError(f"Duplicate {key}. Consolidate into one ledger per drive")
+        # A digest names a single file regardless of its declared role or split.
+        payloads = set()
         for e in self.entries:
+            for digest in (e.video_sha256, e.truth_sha256, e.predictions_sha256):
+                if digest in payloads:
+                    raise ValueError("Duplicate payload digest across manifest entries or roles")
+                payloads.add(digest)
             if len(set(e.actors)) != len(e.actors):
                 raise ValueError("Duplicate actor")
             for key in [("incident", e.incident_group), *(("actor", a) for a in e.actors)]:
@@ -271,22 +277,34 @@ def alignment(truth, pred, p):
                 ambiguous.add(pair[0])
         for b in f.boxes:
             actor = None if b.actor in ambiguous else mapping.get(b.actor)
-            history[b.actor].append((f.t, g.t if g else None, actor))
+            history[b.actor].append((f, g, actor))
         for track, actor in mapping.items():
             if track in ambiguous:
                 continue
             switches += int(actor in previous and previous[actor] != track)
             previous[actor] = track
-        frames.append(dict(t=f.t, aligned=g.t if g else None, mapping=mapping,
+        frames.append(dict(t=f.t, uncertainty=f.uncertainty, aligned=g.t if g else None,
+                           aligned_uncertainty=g.uncertainty if g else None, mapping=mapping,
                            ambiguous=sorted(ambiguous), candidates=candidates))
     return frames, history, switches
 
 
-def identity(e, history, p):
-    support = [(t, a) for t, ref, a in history.get(e.track, ()) if e.decision-p.history_ns <= t <= e.decision
-               and (ref is None or ref <= e.decision)]
-    actors = {a for _, a in support}
-    if len(support) < p.min_samples or None in actors or len(actors) != 1:
+def identity(e, history, p, reviewed_start):
+    """Require consistent tracks and enough samples wholly inside the causal window."""
+    start = max(reviewed_start, e.decision - p.history_ns)
+    actors = set()
+    samples = 0
+    for output, reference, actor in history.get(e.track, ()):
+        if not start <= output.t <= e.decision:
+            continue
+        if reference is None or reference.t > e.decision or actor is None:
+            return None
+        # Boundary uncertainty cannot erase an ID conflict or add a confirmation.
+        actors.add(actor)
+        if all(start <= f.t - f.uncertainty and f.t + f.uncertainty <= e.decision
+               for f in (output, reference)):
+            samples += 1
+    if samples < p.min_samples or len(actors) != 1:
         return None
     return actors.pop()
 
@@ -317,7 +335,7 @@ def compare(e, q, actor):
 def score(truth: Truth, pred: Predictions, entry: Entry, plan: Plan):
     validate(truth, pred, entry, plan)
     frames, history, switches = alignment(truth, pred, plan.policy)
-    actors = {q.id: identity(q, history, plan.policy) for q in pred.episodes}
+    actors = {q.id: identity(q, history, plan.policy, truth.start) for q in pred.episodes}
     pairs, definite, possible = [], {}, {}
     for e in truth.events:
         for q in pred.episodes:
