@@ -6,6 +6,7 @@ import time
 
 from app.domain.models import Scenario
 from app.judge.aeb_sim import ENGINEERING_SUITE, simulate
+from app.vision.geometry import geometry
 from app.vision.schemas import CaseAssessment, RoadEvent, VideoFrame, VideoParams
 
 CASES = {s.id: s for s in ENGINEERING_SUITE}
@@ -52,11 +53,27 @@ def assess_cases(kind: str, ego: float, target: float | None) -> dict[str, CaseA
     return checks
 
 
-def match_case(kind: str, ego: float, target: float | None):
+def match_case(kind: str, ego: float, target: float | None, boxes, anchor):
     checks = assess_cases(kind, ego, target)
     candidates = [k for k, v in checks.items() if v.status == "candidate"]
-    key = candidates[0] if len(candidates) == 1 else None
-    return key, checks[key].reason if key else NONE, checks
+    proposed = candidates[0] if len(candidates) == 1 else None
+    supported, why = geometry(boxes, anchor)
+    for item in checks.values():
+        if item.status == "candidate":
+            item.reason += " " + why
+            if not supported or not proposed:
+                item.status = "uncertain"
+        elif item.status == "insufficient_evidence":
+            item.status = "uncertain"
+        else:
+            item.status = "no_match"
+    key = proposed if supported else None
+    unresolved = any(c.status == "uncertain" for k, c in checks.items() if k not in UNOBSERVABLE)
+    state = "candidate" if key else "uncertain" if unresolved else "no_match"
+    reason = checks[proposed].reason if proposed else (
+        "Insufficient evidence for a nominal case." if unresolved else "No nominal pattern match under assumptions.")
+    return dict(scenario_id=key, proposed_id=proposed, match_state=state, match=reason,
+                assessments=checks, geometry=why), supported
 
 
 def project(anchor: VideoFrame, target: float, params: VideoParams, scenario_id: str | None):
@@ -84,18 +101,20 @@ def _vehicle(rows, params, onsets):
         return
     # Require a sustained distance trend on one uninterrupted, central motor-vehicle track.
     # Require the regression to have at least four samples inside this segment.
+    boxes = [r.detections[r.lead] for r in rows]
     measured = [r for r in rows[3:] if r.visual_closing_mps is not None]
     if (rows[-1].t - rows[0].t >= 2 and len(measured) >= 5
             and all(abs(r.visual_closing_mps) <= .5 for r in measured)
             and max(r.distance_m for r in rows) <= 1.05 * min(r.distance_m for r in rows)):
         speed = statistics.median(r.visual_closing_mps for r in measured)
         anchor = min(measured, key=lambda r: abs(r.visual_closing_mps - speed))
-        sid, why, checks = match_case("steady_gap", params.ego_speed_kph, params.ego_speed_kph - speed * 3.6)
+        match, _ = match_case("steady_gap", params.ego_speed_kph, params.ego_speed_kph - speed * 3.6,
+                              boxes, anchor.detections[anchor.lead])
         return RoadEvent(id="", kind="steady_gap", track_id=anchor.track_id, label=anchor.detections[anchor.lead].label,
                          frames=[r.frame for r in rows], start_s=rows[0].t, end_s=rows[-1].t,
                          anchor_s=anchor.t, anchor_frame=anchor.frame, estimated_closure_mps=speed,
                          evidence="Central track with at most 5% apparent gap variation for at least 2 s.",
-                         scenario_id=sid, match=why, assessments=checks, confidence="low", uncertainty=UNCERTAIN,
+                         **match, confidence="low", uncertainty=UNCERTAIN,
                          simulation_note="No reliable closure. Equal speeds cannot be established from these images.")
     closing = [r for r in measured if r.visual_closing_mps > 0.5]
     if not closing or rows[-1].distance_m > 0.85 * rows[0].distance_m:
@@ -112,11 +131,13 @@ def _vehicle(rows, params, onsets):
     if (len(initial) >= 3 and len(final) >= 3 and rows[-1].t - rows[0].t >= 2
             and max(map(abs, initial)) < 1 and min(final) > 4):
         kind = "possible_lead_braking"
-    sid, why, checks = match_case(kind, params.ego_speed_kph, target)
+    match, supported = match_case(kind, params.ego_speed_kph, target, boxes, anchor.detections[anchor.lead])
     if kind == "possible_lead_braking":
         sim, note = None, "Lead deceleration and ego acceleration unavailable."
+    elif not supported:
+        sim, note = None, "No longitudinal projection. " + match["geometry"]
     else:
-        sim, note = project(anchor, target, params, sid)
+        sim, note = project(anchor, target, params, match["scenario_id"])
         if sim:
             # Compare two predictions on a shared time base. Neither is an observed brake signal.
             replay = next((t for t, trigger in onsets if trigger in {r.frame for r in rows}
@@ -131,7 +152,7 @@ def _vehicle(rows, params, onsets):
                      start_s=rows[0].t, end_s=rows[-1].t, anchor_s=anchor.t, anchor_frame=anchor.frame,
                      evidence=(f"Central track, apparent gap {rows[0].distance_m:g} to {rows[-1].distance_m:g} m. "
                                f"Median positive closure {speed:.2f} m/s. Minimum visual TTC {visual_ttc:.2f} s."),
-                     scenario_id=sid, match=why, assessments=checks, confidence="low", uncertainty=UNCERTAIN,
+                     **match, confidence="low", uncertainty=UNCERTAIN,
                      estimated_closure_mps=speed, estimated_min_ttc_s=visual_ttc,
                      simulation=sim, simulation_note=note)
 
@@ -153,10 +174,10 @@ def events_for(frames: list[VideoFrame], params: VideoParams,
             events.append(event)
         segment.clear()
 
-    for row in frames:
+    for index, row in enumerate(frames):
         for d in row.detections:
             if d.label == "person" and not d.clipped and d.track_id is not None and d.y + d.h >= 0.45:
-                people.setdefault(d.track_id, []).append((row, d.x + d.w / 2))
+                people.setdefault(d.track_id, []).append((index, row, d))
         lead = row.detections[row.lead] if row.lead is not None else None
         if (not lead or lead.clipped or row.distance_m is None or row.track_id is None
                 or lead.label not in ("car", "truck", "bus", "motorcycle")
@@ -170,17 +191,22 @@ def events_for(frames: list[VideoFrame], params: VideoParams,
         segment.append(row)
     flush()
     for key, positions in people.items():
-        for idx in range(3, len(positions)):
-            span = positions[max(0, idx - 10):idx + 1]
-            first, x0 = span[0]
-            last, x1 = span[-1]
-            if (abs(x0 - 0.5) < 0.23 or abs(x1 - 0.5) > 0.17 or last.t - first.t < 0.25
-                    or any(b.t - a.t > interval for (a, _), (b, _) in zip(span, span[1:]))):
+        start = 0
+        for idx, (index, last, end_box) in enumerate(positions):
+            if idx:
+                prev_index, prev, _ = positions[idx-1]
+                if index != prev_index + 1 or not 0 < last.t - prev.t <= interval:
+                    start = idx
+            span = positions[max(start, idx - 10):idx + 1]
+            _, first, box = span[0]
+            x0, x1 = box.x + box.w / 2, end_box.x + end_box.w / 2
+            if len(span) < 4 or abs(x0 - .5) < .23 or abs(x1 - .5) > .17 or last.t - first.t < .25:
                 continue
-            sid, reason, checks = match_case("person_entering_path", params.ego_speed_kph, None)
+            match, _ = match_case("person_entering_path", params.ego_speed_kph, None,
+                                  [d for _, _, d in span], end_box)
             events.append(RoadEvent(id="", kind="person_entering_path", track_id=key, label="person",
-                          frames=[r.frame for r, _ in span], start_s=first.t, end_s=last.t,
-                          anchor_s=last.t, anchor_frame=last.frame, scenario_id=sid, match=reason, assessments=checks,
+                          frames=[r.frame for _, r, _ in span], start_s=first.t, end_s=last.t,
+                          anchor_s=last.t, anchor_frame=last.frame, **match,
                           evidence=f"Person centre moved from {x0:.3f} to {x1:.3f} of image width.",
                           confidence="low", uncertainty=UNCERTAIN,
                           simulation_note="Metric crossing speed, width and longitudinal gap unavailable."))

@@ -17,6 +17,7 @@ from app.vision.detector import Detector, YoloxDetector, ensure_model
 from app.vision.frames import ALLOWED
 from app.vision.provenance import attach_revision, nexar_index, revision_context
 from app.vision.registry import DETECTORS, resolve
+from app.vision.render import render
 from app.vision.schemas import VideoParams, VideoResult
 
 
@@ -101,6 +102,18 @@ class VideoService:
             raise RunConflict("Video no longer matches saved evidence.")
         return path
 
+    def processed_path(self, vid: str) -> Path:
+        result = self.get(vid)
+        output = result.processing.get("output")
+        if result.status != "done" or not output:
+            raise VideoNotFound(vid)
+        path = self._folder(vid) / "processed.mp4"
+        if not path.is_file() or path.is_symlink():
+            raise VideoNotFound(vid)
+        if video_digest(path) != output["sha256"]:
+            raise RunConflict("Processed video no longer matches saved evidence.")
+        return path
+
     def start(self, vid: str, filename: str, params: VideoParams, dataset=None):
         context = revision_context(self.history, params, dataset)
         name = resolve(params.detector, params.quality)
@@ -127,9 +140,13 @@ class VideoService:
 
     def _run(self, job):
         last_write = 0.0
+        folder = self._folder(job.id)
+        partial, output = folder / "rendering.mp4", folder / "processed.mp4"
+        rendering = published = renamed = False
 
         def progress(value):
             nonlocal last_write
+            job.processing["phase"] = phase
             job.progress = value
             if time.monotonic() - last_write >= 0.75:
                 if not self.history.publish_video(job):
@@ -150,8 +167,16 @@ class VideoService:
             det = self.detector(job.model_info["name"], job.params.confidence)
             job.model_info = getattr(det, "info", job.model_info)
             phase = "analysis"
-            result = analyze_video(path, det, job.params, self.s.video_max_seconds, progress, job.id,
+            result = analyze_video(path, det, job.params, self.s.video_max_seconds, lambda v: progress(.75 * v), job.id,
                                    job.filename, dataset=job.dataset, digest=job.video_sha256)
+            phase = "render"
+            last_write = 0
+            progress(.75)
+            folder.mkdir(parents=True, exist_ok=True)
+            if output.exists() or partial.exists():
+                raise RunConflict("Output already exists.")
+            rendering = True
+            rendered = render(path, partial, result, lambda v: progress(.75 + .24 * v))
             if video_digest(path) != job.video_sha256:
                 raise ValueError("Video changed during processing")
             if job.dataset and job.dataset["event_s"] is not None and not result.processing["truncated"]:
@@ -159,18 +184,27 @@ class VideoService:
                     raise DatasetError("Event outside footage.")
             attach_revision(result, job.revision_ref)
             result.created_at, result.started_at, result.finished_at = job.created_at, job.started_at, time.time()
-            self.history.publish_video(result)
+            rendered["sha256"] = video_digest(partial)
+            result.processing["output"] = rendered
+            partial.rename(output)
+            renamed = True
+            published = self.history.publish_video(result)
         except InterruptedError:
             return
         except Exception as exc:
             job.status, job.finished_at = "failed", time.time()
             job.error = {"video": "Source missing or dataset changed.",
                          "model": "Cannot load detector. Check local ONNX weights.",
-                         "analysis": "Check video decoding, timestamps and detection output."}[phase]
+                         "analysis": "Check video decoding, timestamps and detection output.",
+                         "render": "Could not encode or verify the processed MP4. Check storage and PyAV H.264 support."}[phase]
+            if phase in ("analysis", "render") and type(exc) is ValueError:
+                job.error = f"{phase.capitalize()} failed. {exc}"
             job.processing["failure"] = {"phase": phase, "type": type(exc).__name__}
             self.history.publish_video(job)
         finally:
             self._slots.release()
+            if rendering and not published:
+                (output if renamed else partial).unlink(missing_ok=True)
 
     def get(self, vid: str) -> VideoResult:
         folder = self._folder(vid)

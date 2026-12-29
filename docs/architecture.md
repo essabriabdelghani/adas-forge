@@ -44,6 +44,7 @@ stateDiagram-v2
   gate --> human_review: new revision, blocker or changed evidence
   human_review --> apply_decision: named reviewer, revision and gate ID
   apply_decision --> retrieve_memory: reject
+  apply_decision --> gate: request changes holds the same revision
   apply_decision --> validate: edit creates revision or approve rechecks
   gate --> commit: explicit approval and unchanged passing evidence
   commit --> [*]
@@ -73,14 +74,14 @@ sequenceDiagram
   G->>CP: Interrupt for human decision
   API->>DB: Publish waiting snapshot
   API-->>UI: Review required
-  H->>UI: Approve, edit or reject
+  H->>UI: Approve, request changes, edit or reject
   UI->>API: POST /review with reviewer, revision and gate ID
   API->>DB: Claim current review and record request
   API->>G: Resume matching checkpoint
   G->>DB: Append new evidence
   alt Explicit approval with matching passing checks
     API->>DB: Publish approval and trace atomically
-  else Rejected, edited or evidence changed
+  else Changes requested, rejected, edited or evidence changed
     G->>CP: Interrupt again
     API->>DB: Publish new review and decision outcome
   end
@@ -102,7 +103,7 @@ flowchart TB
     L2["Episodic: what the human decided<br/>and why"]
     L3["Procedural: rules the human chose<br/>to remember"]
   end
-  H(["Human review"]) -->|approve, edit, reject| L2
+  H(["Human review"]) -->|approve, request changes, edit, reject| L2
   H -->|"remember as a rule"| L3
   L1 & L2 & L3 -->|similarity search, rules ranked first| R["Requirements agent prompt"]
   R --> S1

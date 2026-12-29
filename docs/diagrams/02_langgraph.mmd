@@ -16,6 +16,7 @@ stateDiagram-v2
   gate --> human_review: new revision, blocker or changed evidence
   human_review --> apply_decision: named reviewer, revision and gate ID
   apply_decision --> retrieve_memory: reject
+  apply_decision --> gate: request changes holds the same revision
   apply_decision --> validate: edit creates revision or approve rechecks
   gate --> commit: explicit approval and unchanged passing evidence
   commit --> [*]

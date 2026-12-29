@@ -22,11 +22,18 @@ def clip_row(result: VideoResult) -> dict:
             "simulations": sum(e.simulation is not None for e in result.events), **result.validation["nexar"]}
 
 
-def verify_summary(source: Path, entries: dict, model: dict, params: VideoParams, manifest: str):
+def verify_summary(source: Path, entries: dict, model: dict, params: VideoParams, manifest: str,
+                   *, standard_resume: bool = False):
     path = source / "report.json"
     if not path.exists():
         return {}  # interrupted run, verify the individual files
     report = json.loads(path.read_bytes())
+    if standard_resume and "baseline_commit" in report:
+        raise ValueError("A paired experiment cannot be resumed as a standard evaluation.")
+    return verify_report(report, entries, model, params, manifest)
+
+
+def verify_report(report: dict, entries: dict, model: dict, params: VideoParams, manifest: str):
     rows = {row["clip"]: row for row in report["clips"]}
     if (report["manifest"] != manifest or report["model"] != model or report["params"] != params.model_dump()
             or report["run_id"] != params.run_id or report["revision"] != params.revision
@@ -36,7 +43,9 @@ def verify_summary(source: Path, entries: dict, model: dict, params: VideoParams
     return rows
 
 
-def reuse_clip(path: Path, entry: dict, model: dict, params: VideoParams, context: dict, row=None) -> VideoResult:
+def read_evidence(path: Path, entry: dict, model: dict, params: VideoParams, context: dict | None,
+                  row=None) -> tuple[VideoResult, str]:
+    """Return the stored evidence and the digest of the exact bytes parsed."""
     raw = path.read_bytes()
     result = VideoResult.model_validate_json(raw)
     meta = result.processing
@@ -63,12 +72,24 @@ def reuse_clip(path: Path, entry: dict, model: dict, params: VideoParams, contex
             or any(result.validation.get(k) != v for k, v in diagnostics(result).items())
             or (row is not None and row != clip_row(result))):
         raise ValueError(f"Inconsistent tracks or score for {path.name}")
+    return result, hashlib.sha256(raw).hexdigest()
+
+
+def replay_standard(result: VideoResult) -> None:
+    """Recompute the standard replay in place before reusing its detector evidence."""
     expected = result.validation["nexar"]
+    saved = result.validation  # older inference caches predate request logging
     states = [f.state for f in result.frames]
     derive_events(result)
-    if expected != result.validation["nexar"] or states != [f.state for f in result.frames]:
+    if (expected != result.validation["nexar"] or states != [f.state for f in result.frames]
+            or ("requests" in saved and saved["requests"] != result.validation["requests"])):
         raise ValueError("Controller replay diverged from stored evidence.")
-    meta.update(source_result_sha256=hashlib.sha256(raw).hexdigest(), reused_inference=True)
+
+
+def reuse_clip(path: Path, entry: dict, model: dict, params: VideoParams, context: dict | None, row=None) -> VideoResult:
+    result, digest = read_evidence(path, entry, model, params, context, row)
+    replay_standard(result)
+    result.processing.update(source_result_sha256=digest, reused_inference=True)
     return result
 
 
@@ -90,6 +111,9 @@ def event_rows(result: VideoResult):
             "requirements": " | ".join(f"{q.req_id} v{q.version} {q.outcome}" for q in event.requirements),
             "run_id": result.params.run_id, "revision": result.params.revision,
             "simulation_scope": event.simulation_note, "uncertainty": event.uncertainty,
+            **({"proposed": event.proposed_id, "match_state": event.match_state, "geometry": event.geometry,
+                "video_sha256": result.video_sha256, "execution": result.id, "evidence": event.evidence,
+                "frames": " ".join(map(str, event.frames))} if event.match_state else {}),
         }
 
 

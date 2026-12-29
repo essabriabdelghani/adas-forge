@@ -9,7 +9,7 @@ flowchart TB
     L2["Episodic: what the human decided<br/>and why"]
     L3["Procedural: rules the human chose<br/>to remember"]
   end
-  H(["Human review"]) -->|approve, edit, reject| L2
+  H(["Human review"]) -->|approve, request changes, edit, reject| L2
   H -->|"remember as a rule"| L3
   L1 & L2 & L3 -->|similarity search, rules ranked first| R["Requirements agent prompt"]
   R --> S1

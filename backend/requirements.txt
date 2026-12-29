@@ -10,3 +10,4 @@ python-multipart>=0.0.9
 numpy>=1.26
 opencv-python-headless>=4.9
 onnxruntime>=1.18
+av>=17.1,<18

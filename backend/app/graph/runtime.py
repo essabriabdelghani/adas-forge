@@ -5,12 +5,13 @@ import logging
 import sqlite3
 import time
 from copy import deepcopy
+from typing import get_args
 
 from langgraph.errors import GraphInterrupt
 from pydantic import TypeAdapter
 
 from app.datasets import DatasetContext
-from app.domain.models import Issue, Requirement, SystemModel, TraceLink, VerificationReport, WorstCase
+from app.domain.models import Issue, Requirement, ReviewAction, SystemModel, TraceLink, VerificationReport, WorstCase
 from app.executions import state_key
 from app.graph.state import RunState
 from app.memory.long_term import MemoryHit
@@ -92,7 +93,7 @@ def check_state(state: RunState, node: str):
     if node in ("apply_decision", "commit") or approved:
         decision = state.get("decision") or {}
         if (not decision.get("review_id") or decision.get("revision") != state["revision"]
-                or decision.get("decision") not in ("approve", "reject", "edit")):
+                or decision.get("decision") not in get_args(ReviewAction)):
             raise Failure("state")
         if node == "apply_decision" and decision.get("gate_id") != ids["gate"]:
             raise Failure("state")

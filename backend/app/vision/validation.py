@@ -35,6 +35,7 @@ def diagnostics(result: VideoResult) -> dict:
            "box_ground_truth": False, "track_ground_truth": False, "human_reviewed": None,
            "braking_onsets_s": starts, "nexar": None,
            "scenario_result": "Candidates for review" if any(e.scenario_id for e in result.events)
+                              else "Uncertain scenario evidence" if any(e.match_state == "uncertain" for e in result.events)
                               else "No matching scenario"}
     data = result.dataset
     if data and data.get("name") == "Nexar":

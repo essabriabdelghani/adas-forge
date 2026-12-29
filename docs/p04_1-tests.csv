@@ -1,0 +1,229 @@
+suite,file,test,groups,result,seconds
+full,test_aeb_physics.py,test_analytical_constant_braking_and_delays,P0.2,pass,0.024
+full,test_aeb_physics.py,test_pressure_ramp_matches_integrated_linear_force,P0.2,pass,0.023
+full,test_aeb_physics.py,test_speed_mass_latency_friction_and_grade,P0.2,pass,0.081
+full,test_aeb_physics.py,test_relative_impact_and_zero_grip,P0.2,pass,0.007
+full,test_aeb_physics.py,test_contact_and_no_risk_boundaries,P0.2,pass,0.016
+full,test_aeb_physics.py,test_occupancy_and_unobserved_threat,P0.2,pass,0.015
+full,test_aeb_physics.py,test_lane_target_brakes_before_collision,P0.2,pass,0.012
+full,test_aeb_physics.py,test_stages_sensor_range_and_reproducibility,P0.2,pass,0.040
+full,test_aeb_physics.py,test_engineering_suite_and_scenario_regressions,P0.2,pass,0.303
+full,test_aeb_physics.py,test_invalid_scenarios_are_rejected[patch0],P0.2,pass,0.004
+full,test_aeb_physics.py,test_invalid_scenarios_are_rejected[patch1],P0.2,pass,0.002
+full,test_aeb_physics.py,test_invalid_scenarios_are_rejected[patch2],P0.2,pass,0.002
+full,test_aeb_physics.py,test_invalid_scenarios_are_rejected[patch3],P0.2,pass,0.003
+full,test_aeb_physics.py,test_invalid_scenarios_are_rejected[patch4],P0.2,pass,0.001
+full,test_aeb_physics.py,test_invalid_scenarios_are_rejected[patch5],P0.2,pass,0.003
+full,test_aeb_physics.py,test_invalid_scenarios_are_rejected[patch6],P0.2,pass,0.002
+full,test_aeb_physics.py,test_invalid_scenarios_are_rejected[patch7],P0.2,pass,0.003
+full,test_aeb_physics.py,test_invalid_scenarios_are_rejected[patch8],P0.2,pass,0.002
+full,test_aeb_physics.py,test_invalid_scenarios_are_rejected[patch9],P0.2,pass,0.002
+full,test_aeb_physics.py,test_invalid_scenarios_are_rejected[patch10],P0.2,pass,0.002
+full,test_aeb_physics.py,test_invalid_scenarios_are_rejected[patch11],P0.2,pass,0.003
+full,test_aeb_physics.py,test_invalid_solver_overrides_are_rejected,P0.2,pass,0.002
+full,test_api.py,test_health_examples_parse_sim_memory,P0.1,pass,0.807
+full,test_api.py,test_previews_do_not_create_engineering_records,P0.1,pass,0.684
+full,test_api.py,test_simulations_replay_from_persistent_history,P0.1,pass,1.295
+full,test_api.py,test_run_review_conflict_and_404,Review | P0.1,pass,5.941
+full,test_api.py,test_adversary_and_exports,P0.1,pass,8.185
+full,test_api.py,test_video_upload_flow_with_scripted_detector,CV | P0.1,pass,0.781
+full,test_detectors.py,test_resolve_keeps_old_quality_setting,CV,pass,0.001
+full,test_detectors.py,test_iou_and_metrics,CV,pass,0.002
+full,test_detectors.py,test_braking_onsets_and_scoring,CV,pass,0.002
+full,test_detectors.py,test_commons_parser_keeps_only_free_small_videos,CV,pass,0.003
+full,test_detectors.py,test_detectors_endpoint,CV,pass,0.200
+full,test_detectors.py,test_confirmation_ignores_a_single_spike,CV,pass,0.002
+full,test_detectors.py,test_switching_to_another_vehicle_is_not_a_closing_speed,CV | Tracking,pass,0.229
+full,test_engineering.py,test_regeneration_preserves_lineage_but_never_reuses_positional_identity,P0.1,pass,0.002
+full,test_engineering.py,test_execution_records_match_actual_scope,P0.1,pass,0.002
+full,test_engineering.py,test_persistent_review_claim_and_transaction,Review | P0.1,pass,0.279
+full,test_export.py,test_ident_is_a_valid_name,P0.1,pass,0.002
+full,test_export.py,test_sysml_export_contains_structure_requirements_and_satisfy,P0.1,pass,0.005
+full,test_export.py,test_sysml_doc_text_cannot_break_out_of_comment,P0.1,pass,0.003
+full,test_export.py,test_requirement_diagram_has_satisfies_and_verifies,P0.1,pass,0.024
+full,test_graph.py,test_full_flow_pauses_then_approves,Review | P0.3,pass,4.527
+full,test_graph.py,test_reject_with_rule_teaches_next_run,Review | P0.3,pass,10.787
+full,test_graph.py,test_invalid_human_edit_returns_to_review,Review | P0.3,pass,3.854
+full,test_graph.py,test_invalid_diagram_stops_early,P0.3,pass,0.422
+full,test_graph.py,test_judge_loop_retries_bad_llm_output,P0.3,pass,3.733
+full,test_graph.py,test_simulation_acts_as_a_critic_and_fixes_the_draft,P0.3,pass,2.780
+full,test_graph.py,test_gate_asks_for_critical_asil_and_always_mode,Review | P0.3,pass,6.412
+full,test_graph.py,test_gate_requires_human_even_below_asil_threshold,Review | P0.3,pass,3.020
+full,test_judge.py,test_parser_reads_nodes_edges_and_kinds,P0.1,pass,0.002
+full,test_judge.py,test_parser_chains_groups_and_text_edges,P0.1,pass,0.004
+full,test_judge.py,test_parser_rejects_non_flowchart,P0.1,pass,0.002
+full,test_judge.py,test_model_checker_good_and_broken,P0.1,pass,0.004
+full,test_judge.py,test_requirements_validator,P0.1,pass,0.008
+full,test_judge.py,test_aeb_sim_physics,P0.1,pass,0.226
+full,test_memory.py,test_memory_add_search_delete_and_seed,P0.1,pass,0.189
+full,test_path_evidence.py,test_image_path_needs_history_and_is_symmetric[-1],CV,pass,0.011
+full,test_path_evidence.py,test_image_path_needs_history_and_is_symmetric[1],CV,pass,0.006
+full,test_path_evidence.py,test_contradiction_cannot_defer[overlap],CV,pass,0.004
+full,test_path_evidence.py,test_contradiction_cannot_defer[switch],CV,pass,0.003
+full,test_path_evidence.py,test_contradiction_cannot_defer[class],CV,pass,0.002
+full,test_path_evidence.py,test_contradiction_cannot_defer[shrink],CV,pass,0.002
+full,test_path_evidence.py,test_contradiction_cannot_defer[clip],CV,pass,0.006
+full,test_path_evidence.py,test_contradiction_cannot_defer[opposite],CV,pass,0.007
+full,test_path_evidence.py,test_contradiction_cannot_defer[cut-in],CV,pass,0.005
+full,test_path_evidence.py,test_contradiction_cannot_defer[jitter],CV,pass,0.004
+full,test_path_evidence.py,test_standard_replay_keeps_request_and_experiment_rechecks_next_observation,CV,pass,0.004
+full,test_path_evidence.py,test_standard_replay_rejects_partial_experimental_evidence[flag],CV,pass,0.003
+full,test_path_evidence.py,test_standard_replay_rejects_partial_experimental_evidence[deferrals],CV,pass,0.002
+full,test_path_evidence.py,test_standard_replay_refuses_legacy_paired_clip_without_deferrals,CV,pass,0.002
+full,test_path_evidence.py,test_standard_replay_checks_requests_even_when_onsets_are_unchanged,CV,pass,0.002
+full,test_path_evidence.py,test_frozen_baseline_allows_git_line_endings_only[report.json],CV,pass,0.060
+full,test_path_evidence.py,test_frozen_baseline_allows_git_line_endings_only[events.csv],CV,pass,0.061
+full,test_path_evidence.py,test_paired_report_is_inspectable_but_cannot_be_used_as_baseline,CV,pass,0.024
+full,test_path_evidence.py,test_nominal_speed_without_alignment_is_uncertain,CV | Scenarios,pass,0.008
+full,test_path_evidence.py,test_sidewalk_motion_or_gap_does_not_establish_crossing,CV | Tracking | Scenarios,pass,0.002
+full,test_path_evidence_real.py,test_each_normal_alarm[01429-55-450-False],P0.4 integration,pass,0.031
+full,test_path_evidence_real.py,test_each_normal_alarm[01429-78-606-False],P0.4 integration,pass,0.019
+full,test_path_evidence_real.py,test_each_normal_alarm[01429-96-732-False],P0.4 integration,pass,0.018
+full,test_path_evidence_real.py,test_each_normal_alarm[01486-135-840-False],P0.4 integration,pass,0.020
+full,test_path_evidence_real.py,test_each_normal_alarm[01518-39-648-True],P0.4 integration,pass,0.011
+full,test_path_evidence_real.py,test_each_normal_alarm[01267-25-192-False],P0.4 integration,pass,0.010
+full,test_path_evidence_real.py,test_original_checkpoint_rejects_changed_gate_and_extra_history,P0.4 integration,pass,0.261
+full,test_path_evidence_real.py,test_standard_resume_keeps_the_original_01518_onset,P0.4 integration,pass,0.113
+full,test_path_evidence_real.py,test_broken_link_or_detection_fails_audit,P0.4 integration,pass,0.023
+full,test_path_evidence_real.py,test_scenario_and_physics_joins_fail_closed[unknown_case],Scenarios | P0.4 integration,pass,0.032
+full,test_path_evidence_real.py,test_scenario_and_physics_joins_fail_closed[wrong_case],Scenarios | P0.4 integration,pass,0.026
+full,test_path_evidence_real.py,test_scenario_and_physics_joins_fail_closed[wrong_track],Scenarios | P0.4 integration,pass,0.033
+full,test_path_evidence_real.py,test_scenario_and_physics_joins_fail_closed[wrong_units],Scenarios | P0.4 integration,pass,0.031
+full,test_path_evidence_real.py,test_scenario_and_physics_joins_fail_closed[observed],Scenarios | P0.4 integration,pass,0.038
+full,test_path_evidence_real.py,test_original_review_interrupt_on_disposable_copy,Review | P0.4 integration,pass,0.384
+full,test_path_evidence_real.py,test_standard_replay_isolated_from_every_paired_execution,P0.4 integration,pass,1.435
+full,test_path_evidence_real.py,test_paired_replay_against_archived_samples_and_history,Tracking | Scenarios | P0.4 integration,pass,3.997
+full,test_project_data.py,test_discovery_and_missing_data,P0.4 integration,pass,0.007
+full,test_project_data.py,test_corrupt_table_fails_closed[\xff],P0.4 integration,pass,0.009
+full,test_project_data.py,test_corrupt_table_fails_closed[],P0.4 integration,pass,0.009
+full,test_project_data.py,"test_corrupt_table_fails_closed[id,target,id\n]",P0.4 integration,pass,0.010
+full,test_project_data.py,"test_corrupt_table_fails_closed[id,time_of_event,time_of_alert,target\n1,,,0]",P0.4 integration,pass,0.010
+full,test_project_data.py,test_downloader_selection_with_windows_filenames,P0.4 integration,pass,0.463
+full,test_project_data.py,test_record_level_provenance_and_statistics,P0.4 integration,pass,7.255
+full,test_project_data.py,test_selection_cannot_redirect_or_relabel[local-../private.mp4],P0.4 integration,pass,0.051
+full,test_project_data.py,test_selection_cannot_redirect_or_relabel[time_of_alert-nan],P0.4 integration,pass,0.058
+full,test_project_data.py,test_selection_cannot_redirect_or_relabel[label-0],P0.4 integration,pass,0.067
+full,test_project_data.py,test_nexar_informs_real_graph_and_remains_separate_from_acceptance,P0.4 integration,pass,8.550
+full,test_project_data.py,test_project_data_survives_checkpoint_loss_and_redraft,P0.4 integration,pass,11.475
+full,test_project_data.py,test_real_model_and_clip_decode_offline,P0.4 integration,pass,0.850
+full,test_reliability.py,test_state_validation_and_field_ownership,P0.3,pass,0.003
+full,test_reliability.py,test_proposal_contract_is_closed[response0],P0.3,pass,0.004
+full,test_reliability.py,test_proposal_contract_is_closed[response1],P0.3,pass,0.003
+full,test_reliability.py,test_proposal_contract_is_closed[response2],P0.3,pass,0.002
+full,test_reliability.py,test_proposal_contract_is_closed[response3],P0.3,pass,0.002
+full,test_reliability.py,test_proposal_contract_is_closed[response4],P0.3,pass,0.003
+full,test_reliability.py,test_malformed_classification_and_credentials,P0.3,pass,0.217
+full,test_reliability.py,test_manual_memory_rejects_credentials_before_embedding,P0.3,pass,0.270
+full,test_reliability.py,test_failure_classification[exc0-timeout-True],P0.3,pass,0.005
+full,test_reliability.py,test_failure_classification[exc1-llm_api-True],P0.3,pass,0.003
+full,test_reliability.py,test_failure_classification[exc2-llm_api-False],P0.3,pass,0.007
+full,test_reliability.py,test_failure_classification[exc3-persistence-False],P0.3,pass,0.002
+full,test_reliability.py,test_retry_backoff_and_execution_contract,P0.3,pass,2.229
+full,test_reliability.py,test_provider_http_status_is_safe_and_actionable[400-False],P0.3,pass,0.002
+full,test_reliability.py,test_provider_http_status_is_safe_and_actionable[401-False],P0.3,pass,0.002
+full,test_reliability.py,test_provider_http_status_is_safe_and_actionable[429-True],P0.3,pass,0.005
+full,test_reliability.py,test_provider_http_status_is_safe_and_actionable[503-True],P0.3,pass,0.002
+full,test_reliability.py,test_provider_fallback_is_bounded_and_traceable,P0.3,pass,0.465
+full,test_reliability.py,test_tool_timeout_discards_late_result,P0.3,pass,0.697
+full,test_reliability.py,test_process_loss_does_not_reset_provider_budget[1],P0.3,pass,7.851
+full,test_reliability.py,test_process_loss_does_not_reset_provider_budget[2],P0.3,pass,8.210
+full,test_reliability.py,test_inconsistent_checkpoint_or_pending_decision_cannot_resume,P0.3,pass,3.159
+full,test_reliability.py,test_failed_stage_never_publishes_success[timeout-timeout-3],P0.3,pass,1.050
+full,test_reliability.py,test_failed_stage_never_publishes_success[invalid-llm_output-1],P0.3,pass,0.453
+full,test_reliability.py,test_failed_stage_never_publishes_success[api-llm_api-1],P0.3,pass,0.556
+full,test_reliability.py,test_failed_stage_never_publishes_success[tool-tool-1],P0.3,pass,0.642
+full,test_reliability.py,test_failed_stage_never_publishes_success[secret-invalid_input-1],P0.3,pass,0.903
+full,test_reliability.py,test_failed_stage_never_publishes_success[dataset-dataset-1],P0.3,pass,0.652
+full,test_reliability.py,test_execution_limit_precedes_new_work,P0.3,pass,0.473
+full,test_reliability.py,test_recover_sqlite_failure_without_redrafting[True],P0.3,pass,6.485
+full,test_reliability.py,test_recover_sqlite_failure_without_redrafting[False],P0.3,pass,6.387
+full,test_reliability.py,test_expired_worker_reclaims_pending_review_only_once,P0.3,pass,5.614
+full,test_reliability.py,test_restart_cannot_change_recovery_eligibility[memory-0-in-memory],P0.3,pass,0.543
+full,test_reliability.py,test_restart_cannot_change_recovery_eligibility[sqlite-1-recovery limit],P0.3,pass,0.558
+full,test_reliability.py,test_publication_and_workflow_record_roll_back_together,P0.3,pass,0.419
+full,test_review_history.py,test_edit_must_be_rechecked_and_separately_approved,Review | P0.1,pass,8.575
+full,test_review_history.py,test_changed_evidence_requires_fresh_review_even_when_suite_passes,Review | P0.1,pass,7.344
+full,test_review_history.py,test_partial_or_duplicate_scenario_evidence_blocks_approval[False],Review | P0.1,pass,3.704
+full,test_review_history.py,test_partial_or_duplicate_scenario_evidence_blocks_approval[True],Review | P0.1,pass,3.996
+full,test_review_history.py,test_approval_storage_error_never_publishes_success,Review | P0.1,pass,4.952
+full,test_review_history.py,test_rejection_survives_redraft_and_restart,Review | P0.1,pass,8.560
+full,test_review_history.py,test_request_changes_holds_draft_across_restart_until_an_actual_edit,Review | P0.1,pass,6.187
+full,test_review_history.py,test_invalid_parameters_and_unsupported_diagrams_never_pass,Review | P0.1,pass,3.994
+full,test_review_history.py,test_review_api_rejects_stale_unattributed_and_invalid_decisions,Review | P0.1,pass,5.285
+full,test_road_video.py,test_settings_reject_invalid_inputs[kwargs0],CV,pass,0.003
+full,test_road_video.py,test_settings_reject_invalid_inputs[kwargs1],CV,pass,0.003
+full,test_road_video.py,test_settings_reject_invalid_inputs[kwargs2],CV,pass,0.004
+full,test_road_video.py,test_settings_reject_invalid_inputs[kwargs3],CV,pass,0.008
+full,test_road_video.py,test_settings_reject_invalid_inputs[kwargs4],CV,pass,0.003
+full,test_road_video.py,test_settings_reject_invalid_inputs[kwargs5],CV,pass,0.003
+full,test_road_video.py,test_boxes_and_confidence,CV,pass,0.100
+full,test_road_video.py,test_malformed_inference_rejected[shape],CV,pass,0.004
+full,test_road_video.py,test_malformed_inference_rejected[nan],CV,pass,0.004
+full,test_road_video.py,test_malformed_inference_rejected[invalid_probability],CV,pass,0.004
+full,test_road_video.py,test_clock_and_source_frames,CV,pass,0.145
+full,test_road_video.py,test_tracker_associates_once_and_expires,CV | Tracking,pass,0.003
+full,test_road_video.py,test_confirmation_resets_on_target_switch,CV | Tracking,pass,0.002
+full,test_road_video.py,test_live_suite_checks[frontal_risk-30-0-ccrs-30],CV | Scenarios,pass,0.004
+full,test_road_video.py,test_live_suite_checks[approach-50-2-ccrs-50],CV | Scenarios,pass,0.004
+full,test_road_video.py,test_live_suite_checks[approach-80-3-ccrs-80],CV | Scenarios,pass,0.011
+full,test_road_video.py,test_live_suite_checks[approach-50-20-ccrm-50-20],CV | Scenarios,pass,0.005
+full,test_road_video.py,test_live_suite_checks[frontal_risk-120-0-motorway],CV | Scenarios,pass,0.005
+full,test_road_video.py,test_live_suite_checks[possible_lead_braking-72-60-lead-brakes],CV | Scenarios,pass,0.006
+full,test_road_video.py,test_live_suite_checks[person_entering_path-40-None-crossing],CV | Scenarios,pass,0.004
+full,test_road_video.py,test_live_suite_checks[steady_gap-60-60-parallel],CV | Scenarios,pass,0.004
+full,test_road_video.py,test_live_suite_checks[approach-50--1-None],CV | Scenarios,pass,0.003
+full,test_road_video.py,test_live_suite_checks[frontal_risk-50-None-None],CV | Scenarios,pass,0.003
+full,test_road_video.py,test_events_abstain_on_gaps_and_missing_dimensions,CV | Scenarios,pass,0.006
+full,test_road_video.py,test_projection_uses_track_gap_without_preset_substitution,CV | Scenarios,pass,0.018
+full,test_road_video.py,test_scoring_and_exclusions,CV,pass,0.260
+full,test_road_video.py,test_resume_rejects_inconsistent_evidence,CV,pass,0.169
+full,test_road_video.py,test_revision_bound_upload_preserves_review_gate,CV | Review,pass,4.097
+full,test_road_video.py,test_interrupt_and_expiry_preserve_terminal_state,CV,pass,0.724
+full,test_road_video.py,test_missing_detector_and_dataset_fail_closed,CV,pass,0.806
+full,test_road_video_real.py,test_real_api_uses_index_and_excludes_partial_clip,P0.4 integration,pass,2.373
+full,test_road_video_real.py,test_complete_selection_against_independent_labels_history_and_solver,P0.4 integration,pass,6.026
+full,test_road_video_real.py,test_archived_binding_and_atomic_publication,P0.4 integration,pass,0.287
+full,test_verification.py,test_extractor_takes_worst_case,P0.2,pass,0.041
+full,test_verification.py,test_missing_values_are_flagged_as_assumed,P0.2,pass,0.003
+full,test_verification.py,test_verification_catches_a_threshold_that_looks_fine_on_paper,P0.2,pass,0.368
+full,test_verification.py,test_actual_trigger_measurements_and_untested_inputs,P0.2,pass,0.055
+full,test_verification.py,test_timing_evidence_only_applies_to_the_modeled_aeb_controller,P0.2,pass,0.026
+full,test_verification.py,test_partially_observable_timing_is_neither_untested_nor_verified,P0.2,pass,0.019
+full,test_verification.py,test_trace_cannot_apply_old_verdicts_to_a_new_version,P0.2,pass,0.027
+full,test_verification.py,test_conflicting_thresholds_have_distinct_measured_verdicts,P0.2,pass,0.029
+full,test_verification.py,test_verification_passes_a_safe_set_and_follows_the_suggestion,P0.2,pass,0.414
+full,test_verification.py,test_nearly_matched_speeds_keep_critical_gap_search_inside_ttc_window,P0.2,pass,0.184
+full,test_verification.py,test_adversary_finds_failures_and_a_monotonic_boundary,P0.2,pass,7.035
+full,test_vision.py,test_distance_model,CV,pass,0.003
+full,test_vision.py,test_lead_is_the_closest_vehicle_in_the_ego_lane,CV,pass,0.002
+full,test_vision.py,test_closing_speed_from_distance_track,CV | Tracking,pass,0.003
+full,test_vision.py,test_controller_latency_delay_and_release,CV,pass,0.003
+full,test_vision.py,test_confirmation_counts_distinct_measurements_despite_latency,CV,pass,0.002
+full,test_vision.py,test_analysis_of_an_approaching_car_triggers_braking,CV,pass,0.356
+full,test_vision.py,test_what_if_offset_makes_a_steady_car_dangerous,CV,pass,0.263
+full,test_vision.py,test_unreadable_video_raises,CV,pass,0.045
+full,test_vision.py,test_huge_boxes_and_absurd_distances_never_crash,CV,pass,0.253
+full,test_vision.py,test_distance_below_two_metres_is_ignored,CV,pass,0.111
+full,test_vision.py,test_lane_mode_any_finds_a_vehicle_outside_the_ego_lane,CV,pass,0.184
+full,test_vision.py,test_nothing_detected_gives_an_actionable_note,CV,pass,0.257
+full,test_vision.py,test_confirmation_delays_braking_slightly,CV,pass,0.452
+full,test_vision.py,test_medium_sampling_estimates_speed_at_fractional_frame_rate,CV,pass,0.364
+full,test_vision.py,test_video_store_only_accepts_generated_ids_and_keeps_legacy_files,CV,pass,0.297
+paired,test_road_video_real.py,test_complete_selection_against_independent_labels_history_and_solver,P0.4.1 copy,pass,6.742
+paired,test_path_evidence_real.py,test_each_normal_alarm[01429-55-450-False],P0.4.1 copy,pass,0.044
+paired,test_path_evidence_real.py,test_each_normal_alarm[01429-78-606-False],P0.4.1 copy,pass,0.033
+paired,test_path_evidence_real.py,test_each_normal_alarm[01429-96-732-False],P0.4.1 copy,pass,0.040
+paired,test_path_evidence_real.py,test_each_normal_alarm[01486-135-840-False],P0.4.1 copy,pass,0.039
+paired,test_path_evidence_real.py,test_each_normal_alarm[01518-39-648-True],P0.4.1 copy,pass,0.029
+paired,test_path_evidence_real.py,test_each_normal_alarm[01267-25-192-False],P0.4.1 copy,pass,0.021
+paired,test_path_evidence_real.py,test_original_checkpoint_rejects_changed_gate_and_extra_history,P0.4.1 copy,pass,0.239
+paired,test_path_evidence_real.py,test_standard_resume_keeps_the_original_01518_onset,P0.4.1 copy,pass,0.107
+paired,test_path_evidence_real.py,test_broken_link_or_detection_fails_audit,P0.4.1 copy,pass,0.017
+paired,test_path_evidence_real.py,test_scenario_and_physics_joins_fail_closed[unknown_case],P0.4.1 copy,pass,0.014
+paired,test_path_evidence_real.py,test_scenario_and_physics_joins_fail_closed[wrong_case],P0.4.1 copy,pass,0.016
+paired,test_path_evidence_real.py,test_scenario_and_physics_joins_fail_closed[wrong_track],P0.4.1 copy,pass,0.017
+paired,test_path_evidence_real.py,test_scenario_and_physics_joins_fail_closed[wrong_units],P0.4.1 copy,pass,0.020
+paired,test_path_evidence_real.py,test_scenario_and_physics_joins_fail_closed[observed],P0.4.1 copy,pass,0.020
+paired,test_path_evidence_real.py,test_original_review_interrupt_on_disposable_copy,P0.4.1 copy,pass,0.176
+paired,test_path_evidence_real.py,test_standard_replay_isolated_from_every_paired_execution,P0.4.1 copy,pass,1.444
+paired,test_path_evidence_real.py,test_paired_replay_against_archived_samples_and_history,P0.4.1 copy,pass,3.529

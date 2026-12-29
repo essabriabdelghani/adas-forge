@@ -7,7 +7,7 @@ import { Card, Stat } from '../components/ui/Card'
 import { Icon } from '../components/ui/Icon'
 import { Segmented } from '../components/ui/Segmented'
 import type { Run } from '../lib/nav'
-import type { AebState, VideoFrame, VideoParams, VideoResult, DetectorName, VideoRecord, NexarClip } from '../types'
+import type { Health, AebState, VideoFrame, VideoParams, VideoResult, DetectorName, VideoRecord, NexarClip } from '../types'
 
 const DEFAULT_AEB = { ttc_threshold_s: 1.6, sensor_latency_s: 0.1, actuation_delay_s: 0.15, brake_decel_mps2: 8 }
 const COLOR: Record<AebState, string> = { clear: '#3DD6A0', warning: '#F2A516', braking: '#FF5A47' }
@@ -32,12 +32,16 @@ function frameAt(frames: VideoFrame[], t: number): VideoFrame | null {
 function Player({ id, result }: { id: string; result: VideoResult }) {
   const video = useRef<HTMLVideoElement>(null), canvas = useRef<HTMLCanvasElement>(null)
   const [now, setNow] = useState(0)
+  const output = result.processing.output
+  const [mode, setMode] = useState<'original' | 'processed' | 'live'>(output ? 'processed' : 'live')
+  const [playbackError, setPlaybackError] = useState(false)
+  const processed = mode === 'processed' && output
 
   useEffect(() => {
     let raf = 0, lastState = 0
     const draw = () => {
       const v = video.current, c = canvas.current
-      if (v && c) {
+      if (v && c && mode === 'live') {
         const dpr = window.devicePixelRatio || 1
         const w = v.clientWidth, h = v.clientHeight
         if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr) }
@@ -45,7 +49,12 @@ function Player({ id, result }: { id: string; result: VideoResult }) {
         g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h)
         const f = v.currentTime < result.duration_s ? frameAt(result.frames, v.currentTime) : null
         if (f) {
-          f.detections.forEach((d, i) => {
+          const labels: { x: number; y: number; width: number }[] = []
+          // Place the selected track first so neighbouring labels cannot obscure its estimates.
+          const indices = f.detections.map((_, i) => i).filter(i => i !== f.lead)
+          if (f.lead !== null) indices.unshift(f.lead)
+          indices.forEach(i => {
+            const d = f.detections[i]
             const lead = i === f.lead, col = lead ? COLOR[f.state] : 'rgba(255,255,255,.75)'
             g.lineWidth = lead ? 3 : 1.5; g.strokeStyle = col
             g.strokeRect(d.x * w, d.y * h, d.w * w, d.h * h)
@@ -53,16 +62,28 @@ function Player({ id, result }: { id: string; result: VideoResult }) {
             const text = lead && f.distance_m !== null ? `${name} ≈${f.distance_m.toFixed(0)} m${f.ttc_s !== null ? ` · TTC ${estimateTtc(f.ttc_s)}` : ''}` : name
             g.font = '600 12px system-ui, sans-serif'
             const tw = g.measureText(text).width + 10
-            g.fillStyle = lead ? col : 'rgba(0,0,0,.55)'; g.fillRect(d.x * w, Math.max(0, d.y * h - 18), tw, 18)
-            g.fillStyle = lead ? '#0A1121' : '#fff'; g.fillText(text, d.x * w + 5, Math.max(12, d.y * h - 5))
+            const left = Math.max(0, Math.min(d.x * w, w - tw))
+            let top = Math.max(0, d.y * h - 18)
+            const overlaps = () => labels.some(l => left < l.x + l.width && left + tw > l.x && Math.abs(top - l.y) < 18)
+            while (top >= 18 && overlaps()) top -= 18
+            if (overlaps()) {
+              top = (d.y + d.h) * h
+              while (top + 18 <= h && overlaps()) top += 18
+            }
+            if (top + 18 > h) return // Keep the box even if there is no free label space.
+            labels.push({ x: left, y: top, width: tw })
+            g.fillStyle = lead ? col : 'rgba(0,0,0,.7)'; g.fillRect(left, top, tw, 18)
+            g.fillStyle = lead ? '#0A1121' : '#fff'; g.fillText(text, left + 5, top + 13)
           })
           g.font = '700 15px system-ui, sans-serif'
-          const label = LABEL[f.state], lw = g.measureText(label).width + 22
+          const label = LABEL[f.state], lw = g.measureText(label).width + 34
           g.fillStyle = 'rgba(10,17,33,.85)'; g.fillRect(12, 12, lw, 30)
           g.fillStyle = COLOR[f.state]; g.beginPath(); g.arc(24, 27, 5, 0, 7); g.fill()
           g.fillStyle = '#fff'; g.fillText(label, 36, 33)
           if (f.state === 'braking') { g.strokeStyle = 'rgba(255,77,58,.9)'; g.lineWidth = 8; g.strokeRect(4, 4, w - 8, h - 8) }
         }
+      }
+      if (v) {
         const ts = performance.now()
         if (ts - lastState > 90) { lastState = ts; setNow(v.currentTime) }
       }
@@ -70,29 +91,81 @@ function Player({ id, result }: { id: string; result: VideoResult }) {
     }
     raf = requestAnimationFrame(draw)
     return () => cancelAnimationFrame(raf)
-  }, [result])
+  }, [result, mode])
 
   const seek = (t: number) => { if (video.current) { video.current.currentTime = t; setNow(t) } }
   const cur = now < result.duration_s ? frameAt(result.frames, now) : null
   const dur = Math.max(result.duration_s, result.frames[result.frames.length - 1]?.t ?? 1)
   return (
     <div className="space-y-4">
-      <div className="relative overflow-hidden rounded-xl bg-black ring-1 ring-cockpit-line" style={{ aspectRatio: `${result.width} / ${result.height}` }}>
-        <video ref={video} src={api.videoUrl(id)} controls playsInline preload="auto" className="h-full w-full" />
-        <canvas ref={canvas} className="pointer-events-none absolute inset-0 h-full w-full" />
+      <div className="flex flex-wrap items-center gap-3">
+        {(['original', 'live', 'processed'] as const).map(m => (m !== 'processed' || output) &&
+          <button key={m} aria-pressed={mode === m} className={mode === m ? 'btn-glow' : 'btn-ghost-dark'}
+            onClick={() => { if (mode !== m) { setPlaybackError(false); setMode(m); setNow(0) } }}>
+            {m === 'original' ? 'Original video' : m === 'live' ? 'Interactive overlay' : 'Processed video'}
+          </button>)}
+        {output && <a className="ml-auto font-semibold text-radar underline" href={api.processedUrl(id, true)} download>
+          Download processed MP4
+        </a>}
       </div>
-      <p className="text-xs text-cockpit-dim">If the video stays black, your browser cannot decode this file: re-encode it as H.264 MP4 or WebM.</p>
+      <div className="relative overflow-hidden rounded-xl bg-black ring-1 ring-cockpit-line"
+        style={{ aspectRatio: processed ? `${processed.width} / ${processed.height}` : `${result.width} / ${result.height}` }}>
+        <video key={mode} aria-label={mode + ' video'} ref={video} src={processed ? api.processedUrl(id) : api.videoUrl(id)}
+          onError={() => setPlaybackError(true)} controls playsInline preload="auto" className="h-full w-full" />
+        {mode === 'live' && <canvas ref={canvas} className="pointer-events-none absolute inset-0 h-full w-full" />}
+      </div>
+      {playbackError && <p role="alert" className="text-white">Playback failed. Check that the saved file is available and your browser supports its codec.</p>}
+      <p className="text-xs text-cockpit-dim">{processed
+        ? `Silent MP4 · ${processed.frames} analyzed samples at source timestamps. Each image holds until the next sample.`
+        : mode === 'live' ? 'The overlay holds the latest observation between detector samples.' : 'Original source without annotations.'}</p>
       <div className="grid gap-4 lg:grid-cols-2">
         <VideoChart frames={result.frames} duration={dur} title="Estimated TTC" unit="s" yMax={6} threshold={result.params.ttc_threshold_s} valueOf={(f) => f.ttc_s} now={now} onSeek={seek} />
         <VideoChart frames={result.frames} duration={dur} title="Estimated target distance" unit="m" yMax={60} valueOf={(f) => f.distance_m} now={now} onSeek={seek} />
       </div>
-      {cur && <p className="readout rounded-lg bg-cockpit-2 px-3 py-2 text-sm text-cockpit-text">Sample at {cur.t.toFixed(2)} s · {cur.distance_m !== null ? `estimated gap ${cur.distance_m.toFixed(1)} m` : 'gap unavailable'} · {cur.ttc_s !== null ? `estimated TTC ${estimateTtc(cur.ttc_s)}` : 'TTC unavailable'}</p>}
+      {cur && <p className="readout rounded-lg bg-cockpit-2 px-3 py-2 text-sm text-cockpit-text">Sample at {cur.t.toFixed(2)} s · {cur.track_id != null ? `track #${cur.track_id}` : 'no lead track'} · {cur.distance_m !== null ? `estimated gap ${cur.distance_m.toFixed(1)} m` : 'gap unavailable'} · {cur.ttc_s !== null ? `estimated TTC ${estimateTtc(cur.ttc_s)}` : 'TTC unavailable'}</p>}
       <VideoEvidence result={result} onSeek={seek} />
     </div>
   )
 }
 
-export function VideoPage({ run }: { run: Run }) {
+function ReplayDecision({ result }: { result: VideoResult }) {
+  const { summary, validation, params, frames } = result
+  const onsets = validation.braking_onsets_s ?? frames.filter((f, i) =>
+    f.state === 'braking' && frames[i - 1]?.state !== 'braking').map(f => f.t)
+  const requests = validation.requests ?? (summary?.first_brake_s != null ? [{ at_s: summary.first_brake_s, track_id: null }] : [])
+  const warning = frames.find(f => f.state === 'warning')
+  const minimum = summary?.min_ttc_s
+  let reason: string
+  if (onsets.length) reason = 'The replay reached simulated braking after the configured confirmation and actuation delays.'
+  else if (requests.length) reason = 'The controller requested braking. No sampled frame reached the braking state before the replay ended.'
+  else if (validation.deferred_requests?.length) reason = 'The experimental path check deferred the request. See the evidence below.'
+  else if (minimum == null) reason = 'No usable TTC estimate. The controller could not assess an approaching target.'
+  else if (minimum >= params.ttc_threshold_s) reason = `No TTC fell below the ${params.ttc_threshold_s} s request threshold.`
+  else {
+    // Only count the consecutive readings available on each actual decision tick.
+    let cursor = 0, streak = 0, longest = 0
+    for (const tick of frames) {
+      while (cursor < frames.length && frames[cursor].t <= tick.t - params.sensor_latency_s + 1e-9) {
+        const row = frames[cursor]
+        if (row.track_id !== frames[cursor - 1]?.track_id) streak = 0
+        streak = row.ttc_s != null && row.ttc_s < params.ttc_threshold_s ? streak + 1 : 0
+        cursor++
+      }
+      longest = Math.max(longest, streak)
+    }
+    reason = `No request. At decision time the longest sequence below ${params.ttc_threshold_s} s on one track was ${longest} of ${params.confirm_frames} required readings after ${params.sensor_latency_s} s of sensor delay. A missing reading or a track change resets confirmation.`
+  }
+  return <section className="space-y-2 rounded-xl border border-rule bg-white p-4 text-sm">
+    <h3 className="font-display text-base font-bold">Replay decision</h3>
+    <p>{reason}</p>
+    <p>First warning {warning ? warning.t.toFixed(3) + ' s' : 'none'} · Requests {requests.map(q => q.at_s.toFixed(3) + ' s' + (q.track_id == null ? '' : ' (#' + q.track_id + ')')).join(', ') || 'none'}
+      {' · '}Simulated braking onsets {onsets.map(t => t.toFixed(3) + ' s').join(', ') || 'none'}</p>
+    {!summary?.what_if && <p>No eligible constant-speed simulation. See event notes for the available evidence.</p>}
+    {!!params.closing_offset_kph && <p>Replay includes an extra {params.closing_offset_kph} km/h of assumed closure.</p>}
+  </section>
+}
+
+export function VideoPage({ run, health }: { run: Run; health: Health | null }) {
   const snap = run.snap
   const verified = snap && ['waiting_review', 'completed'].includes(snap.status) ? snap.verification?.params : null
   const [useVerified, setUseVerified] = useState(true)
@@ -124,21 +197,26 @@ export function VideoPage({ run }: { run: Run }) {
   useEffect(() => {
     if (!videoId) return
     let stop = false
+    let timer: number
     const tick = async () => {
       try {
         const r = await api.getVideo(videoId)
         if (stop) return
         setResult(r)
         if (r.status === 'failed' || r.status === 'interrupted') setError(r.error ?? 'The analysis stopped.')
-        if (r.status === 'queued' || r.status === 'running') setTimeout(tick, 700)
+        if (r.status === 'queued' || r.status === 'running') timer = window.setTimeout(tick, 700)
       } catch (e) { if (!stop) { setError((e as Error).message); setVideoId(null); setResult(null) } }
     }
     void tick()
-    return () => { stop = true }
+    return () => { stop = true; window.clearTimeout(timer) }
   }, [videoId])
 
   const start = async () => {
     if ((!file && !clip) || busy) return
+    if (file && health && file.size > health.video_max_mb * 1048576) {
+      setError(`Video too large. Limit ${health.video_max_mb} MB.`)
+      return
+    }
     setSubmitting(true)
     setError(null); setResult(null); setVideoId(null)
     const p: VideoParams = { ego_speed_kph: ego, fov_deg: fov, lane_mode: lane, quality: 'fast', detector,
@@ -177,7 +255,7 @@ export function VideoPage({ run }: { run: Run }) {
             <div className="flex flex-wrap gap-2">
               {SOURCES.map((x) => <a key={x.href} href={x.href} target="_blank" rel="noreferrer" className="btn-quiet !py-1.5">{x.label} <Icon name="arrow" /></a>)}
             </div>
-            <p className="text-graphite">On the clip page, use the download button (HD is better than 360p). Your own dashcam or phone video works too: MP4 (H.264) or WebM, up to 60 seconds are analysed.</p>
+            <p className="text-graphite">On the clip page, use the download button (HD is better than 360p). Your own dashcam or phone video works too: MP4 (H.264) or WebM, {health ? `up to ${health.video_max_seconds} seconds are analyzed (maximum ${health.video_max_mb} MB).` : 'the server limits upload size and analysis duration.'}</p>
           </div>
         </Card>
 
@@ -220,6 +298,11 @@ export function VideoPage({ run }: { run: Run }) {
               </div>
             </div>
             <button className="btn-primary w-full" disabled={(!file && !clip) || busy} onClick={start}>{busy ? 'Analysing…' : <>Analyse the video <Icon name="play" /></>}</button>
+            {busy && <p role="status" className="text-sm">
+              {submitting ? (file ? 'Uploading and checking video…' : 'Opening clip…') :
+                result?.processing.phase === 'render' ? 'Encoding processed MP4…' : 'Analyzing video…'}
+              {' '}{videoId && Math.round((result?.progress ?? 0) * 100) + '%'}
+            </p>}
             {busy && videoId && <button className="btn-quiet" onClick={() => api.interruptVideo(videoId).catch(e => setError(e.message))}>Stop analysis</button>}
             {busy && (
               <div role="progressbar" aria-valuenow={Math.round((result?.progress ?? 0) * 100)} className="h-2 overflow-hidden rounded-full bg-mist">
@@ -234,7 +317,8 @@ export function VideoPage({ run }: { run: Run }) {
       {done && result && s && (
         <>
           <p className="rounded-xl border border-signal/60 bg-signalsoft p-3 text-sm">
-            {result.processing.truncated && 'Partial clip. '}Distances and TTC use assumed object widths and camera geometry.
+            <strong role="status">Analysis complete · {result.filename}. </strong>
+            {result.processing.truncated && `Partial clip through ${result.duration_s.toFixed(2)} s. `}Distances and TTC use assumed object widths and camera geometry.
             Brake requests are replay predictions. The first eligible simulation uses an estimated gap and assumed ego speed.
             Video evidence cannot approve requirements.
           </p>
@@ -246,8 +330,9 @@ export function VideoPage({ run }: { run: Run }) {
             <Stat icon="gauge" label="First simulated case" value={s.what_if?.simulation?.outcome === 'horizon' ? 'Inconclusive' : s.what_if ? (s.what_if.collided ? `Impact ${s.what_if.impact_speed_kph.toFixed(0)} km/h` : 'No collision') : '–'} tone={s.what_if?.simulation?.outcome === 'horizon' ? 'signal' : s.what_if?.collided ? 'fail' : 'ink'}
               hint={s.what_if ? `from ${s.what_if.initial_gap_m} m, ego ${s.what_if.ego_kph} km/h, vehicle ${s.what_if.obstacle_kph} km/h` : 'Needs a closing vehicle'} />
           </div>
+          <ReplayDecision result={result} />
           {s.what_if && s.what_if.simulation?.outcome !== 'horizon' && (
-            <Card title="What the AEB changes in this situation" icon="car">
+            <Card title="First longitudinal simulation · constant target speed" icon="car">
               <div className="grid gap-4 p-5 sm:grid-cols-[1fr_auto_1fr] sm:items-center">
                 <div className={`rounded-xl border-2 p-4 ${s.what_if.without_aeb.collided ? 'border-fail/50 bg-failsoft' : 'border-pass/50 bg-passsoft'}`}>
                   <p className="text-sm text-graphite">Without AEB</p>
@@ -255,7 +340,7 @@ export function VideoPage({ run }: { run: Run }) {
                 </div>
                 <Icon name="arrow" className="mx-auto hidden h-6 w-6 text-graphite sm:block" />
                 <div className={`rounded-xl border-2 p-4 ${s.what_if.collided ? 'border-fail/50 bg-failsoft' : 'border-pass/50 bg-passsoft'}`}>
-                  <p className="text-sm text-graphite">With AEB (selected parameters)</p>
+                  <p className="text-sm text-graphite">With simulated AEB</p>
                   <p className={`font-display text-2xl font-bold ${s.what_if.collided ? 'text-fail' : 'text-pass'}`}>{s.what_if.collided ? `Collision at ${s.what_if.impact_speed_kph.toFixed(0)} km/h` : 'No contact within the model window'}</p>
                 </div>
               </div>
@@ -268,7 +353,7 @@ export function VideoPage({ run }: { run: Run }) {
             </Card>
           )}
           {s.notes.map((n) => <p key={n} className="flex gap-2 rounded-xl border border-signal/60 bg-signalsoft p-3 text-sm"><Icon name="info" className="mt-0.5 h-4 w-4 shrink-0 text-[#9A6500]" />{n}</p>)}
-          <section className="cockpit"><p className="flex items-center gap-2 border-b border-cockpit-line px-5 py-3 font-display text-[15px] font-bold text-white"><Icon name="film" className="h-4 w-4 text-radar" />Replay with the AEB overlay<span className="ml-auto flex gap-3 font-sans text-xs font-normal text-cockpit-dim"><span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-[#3DD6A0]" />clear</span><span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-signal" />warning</span><span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-[#FF5A47]" />braking</span></span></p><div className="p-5"><Player id={videoId} result={result} /></div></section>
+          <section className="cockpit"><p className="flex items-center gap-2 border-b border-cockpit-line px-5 py-3 font-display text-[15px] font-bold text-white"><Icon name="film" className="h-4 w-4 text-radar" />Video evidence<span className="ml-auto flex gap-3 font-sans text-xs font-normal text-cockpit-dim"><span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-[#3DD6A0]" />clear</span><span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-signal" />warning</span><span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-[#FF5A47]" />braking</span></span></p><div className="p-5"><Player key={videoId} id={videoId} result={result} /></div></section>
         </>
       )}
     </div>

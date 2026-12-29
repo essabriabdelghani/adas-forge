@@ -3,11 +3,13 @@
 
 **Generate versioned ADAS requirements, inspect the executed checks and record a human decision.**
 
+See [Review, video export and Windows instructions](docs/review-and-video.md) for the complete workflow, optional reviewer token and local Chrome checks.
+
 See [Engineering history and verification](docs/engineering-history.md) for the review API, evidence scope and SQLite storage. [Execution history and recovery](docs/engineering-history.md#execution-history-and-recovery) explains how to inspect retries and resume interrupted workers.
 
 The [P0.3 agent reliability audit](docs/p03-agent-reliability-acceptance.md) records the acceptance checks, test results and remaining limitations.
 
-Draw (or paste) a Mermaid block diagram of an automotive function such as AEB. A LangGraph pipeline parses it, drafts requirements with an LLM, has a **deterministic judge** check them, then **pauses for your review**. Your edits, rejections and comments are stored in long-term memory and shape the next runs. An AEB simulator lets you check the physics behind a requirement.
+Draw (or paste) a Mermaid block diagram of an automotive function such as AEB. A LangGraph pipeline parses it, drafts requirements with an LLM, has a **deterministic judge** check them, then **pauses for your review**. Engineering history records your edits, decisions and comments. You can also save feedback as a rule for later drafts. An AEB simulator lets you check the physics behind a requirement.
 
 The built-in mock supports offline workflow tests. Live providers and uncached video detectors require separate setup.
 
@@ -49,17 +51,21 @@ For AEB diagrams the workflow looks for [local Nexar evaluations](docs/detectors
 ## Try this 3-minute demo
 
 1. Open the app, keep the **AEB radar + camera fusion** example, click **Generate requirements**. Watch the pipeline: parser, judge, memory, requirements agent, judge again.
-2. The run pauses for review. Enter a reviewer name. Write *"Missing a requirement about false activation of the AEB controller"*, tick *Remember this comment as a rule*, click **Send back to the agent**. The agent redraws with a new requirement.
-3. Review the scenario results and individual tests. Save any edits, wait for the new checks, then enter your name and approve the exact revision. Download the full evidence from Traceability.
-4. Generate again: the rule is recalled from long-term memory (see *Long-term memory* tab) and the false-activation requirement appears **without any comment**.
+2. The run pauses for review. Enter a reviewer name. Write *"Missing a requirement about false activation of the AEB controller"*, tick *Remember as a rule*, click **Reject and send back to the agent**. The agent redraws with a new requirement. For a manual revision, **Request changes** keeps the draft open for editing.
+3. Review the scenario results and individual tests. Choose **Improve**, edit a requirement, enter your name and select **Save improvements and rerun checks**. Review the saved revision before approving it separately. Download the full evidence from Traceability.
+4. Generate again with the offline writer. In this example the saved rule prompts a false-activation requirement without another comment. Check *Long-term memory* for the rule. Live providers may respond differently.
 5. Pick **Incomplete model (judge demo)**: the judge refuses to start the agents and lists the structural errors.
 6. Open **Verification → Simulator → Compare all presets**. Select a row to replay a recorded execution. Change mass, friction, grade or response times and download the new evidence JSON.
 
 ## Video replay (real footage)
 
-Open **Video replay** and choose an indexed Nexar clip or upload a forward-facing video. Install local YOLOX Tiny weights at `models/yolox_tiny.onnx` under the dataset or application data directory. Downloads are disabled by default. Use a published AEB revision to associate the replay with specific requirement versions. The replay shows sampled detections and conditional estimates. Its event comparisons and longitudinal simulations require human interpretation.
+Open **Video replay** and choose an indexed Nexar clip or upload a forward-facing video. Install local YOLOX Tiny weights at `models/yolox_tiny.onnx` under the dataset or application data directory. Downloads are disabled by default. Use a published AEB revision to associate the replay with specific requirement versions. After processing, switch between **Original video**, **Interactive overlay** and **Processed video**. Choose **Download processed MP4** for a silent H.264 replay of the analyzed samples. The replay shows sampled detections and conditional estimates. Its event comparisons and longitudinal simulations require human interpretation.
 
-See the [P0.4 evaluation and limitations](docs/p04-acceptance.md) and [local evaluation commands](docs/detectors-and-data.md#road-video-evaluation).
+See the [P0.4.1 final review and read-only viewer](docs/p04_1-final-review.md), [P0.4 baseline](docs/p04-acceptance.md) and [local evaluation commands](docs/detectors-and-data.md#road-video-evaluation). The experiment deferred some replay requests and left timely anticipation at 3 of 20 positive clips. Standard replay keeps the original controller. Human review is pending.
+
+The [P0.4.2 optical replay](docs/p04_2-optimization-report.md) reached 8/20 timely onsets and alarms on 2/10 normal clips in the development-selected configuration. Positive off-window onsets increased to 11. The [acceptance decision](docs/p04_2-acceptance.md) remains on hold. This experiment runs separately from standard video analysis.
+
+The [P0.4.5 offline experiment](docs/p04_5-acceptance.md) reached 13/20 timely onsets on previously inspected clips, including one onset exactly at the event. One of ten normal clips had an alarm. The [independent event scorer](docs/p04_5-dataset-integration.md#independent-event-ledger-interface) has synthetic tests only. Independent event accuracy and physical stopping performance remain unverified.
 
 ## Where is each step?
 
@@ -96,7 +102,7 @@ Architecture diagrams (context, state machine, HITL sequence, memory, data model
 - The adversary is a seeded random search on a 1D model: it finds weaknesses, it does not prove their absence.
 - The SysML v2 export is generated deterministically and its syntax is not validated by a SysML tool.
 - Video replay assumes object widths, camera field of view and ego speed. Distance and TTC errors are unknown. The optional speed offset affects replay only.
-- Not implemented yet: scenario and code agents, authentication, deployment.
+- Scenario and code agents, individual user accounts and production deployment remain open. A shared review token is optional.
 
 ## API at a glance
 

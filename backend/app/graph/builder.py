@@ -174,6 +174,9 @@ def build_graph(llm: LLMClient, memory: MemoryStore, bus: EventBus, checkpointer
         blockers = approval_blockers(issues, report, state["profile"])
         reasons = gate_reasons(state["requirements"], issues, report, settings.hitl_min_asil,
                                state["policy"], state.get("rejected_once", False))
+        if (state.get("decision") or {}).get("decision") == "request_changes":
+            blockers.append("Changes requested. Edit the requirements or reject this draft for a redraft.")
+            reasons.append(state["feedback"])
         dataset = DatasetContext.model_validate(state["dataset"])
         reasons.append(dataset.note)
         for item in dataset.observations():
@@ -217,6 +220,9 @@ def build_graph(llm: LLMClient, memory: MemoryStore, bus: EventBus, checkpointer
                     "validation_checks": [], "validation_issues": [], "adversary": []}
         if d.decision == "edit":
             return new_revision(state, d.requirements, "edited", {"reviewer": d.reviewer, "feedback": d.feedback})
+        if d.decision == "request_changes":
+            # Keep the reviewed evidence and revision. The gate gets a new ID so stale approvals fail.
+            return {"feedback": d.feedback.strip(), "reviewed_evidence": None}
         return {"feedback": d.feedback or "Rejected without comment.", "attempts": 0,
                 "validation_issues": [], "verify_feedback": None, "rejected_once": True}
 
@@ -229,6 +235,8 @@ def build_graph(llm: LLMClient, memory: MemoryStore, bus: EventBus, checkpointer
         return {"requirements": [q.model_dump(mode="json") for q in reqs], "trace": trace, "status": "completed"}
 
     def after_decision(state):
+        if state["decision"]["decision"] == "request_changes":
+            return "gate"
         return "retrieve_memory" if state["decision"]["decision"] == "reject" else "validate"
 
     # Decide exactly once. The recorded next_node is also the edge LangGraph follows.
@@ -244,7 +252,7 @@ def build_graph(llm: LLMClient, memory: MemoryStore, bus: EventBus, checkpointer
         ("adversary", adversary_node, None, ["gate"]),
         ("gate", gate_node, after_gate, ["commit", "human_review"]),
         ("human_review", review_node, None, ["apply_decision"]),
-        ("apply_decision", apply_node, after_decision, ["retrieve_memory", "validate"]),
+        ("apply_decision", apply_node, after_decision, ["retrieve_memory", "validate", "gate"]),
         ("commit", commit_node, None, [END]),
     ]
     for name, fn, route, destinations in nodes:

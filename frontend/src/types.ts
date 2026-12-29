@@ -35,7 +35,7 @@ export interface DatasetContext {
 }
 export interface Snapshot {
   error?: ExecutionError | string; dataset?: DatasetContext; recoveries?: number
-  revision: number; blockers: string[]; approval?: { reviewer: string; revision: number; time: number; review_id: number }
+  revision: number; origin?: string; blockers: string[]; approval?: { reviewer: string; revision: number; time: number; review_id: number }
   id: string; title: string; status: RunStatus; model?: SystemModel; model_issues: Issue[]
   requirements: Requirement[]; validation_issues: Issue[]; trace: { source_id: string; target_id: string; relation: string }[]
   memories: MemoryItem[]; pending_review: PendingReview | null
@@ -75,8 +75,11 @@ export type SimulationPreview = Omit<SimResult, 'simulation_id'>
 export type MemoryKind = 'semantic' | 'episodic' | 'procedural'
 export interface MemoryItem { id: string; kind: MemoryKind; text: string; meta: Record<string, any>; created_at: number; score?: number }
 export interface Example { id: string; title: string; source: string }
-export interface Health { status: string; llm: string; embeddings: string; checkpoints: string }
-export interface Decision { gate_id: number; reviewer: string; revision: number; decision: 'approve' | 'edit' | 'reject'; requirements?: Requirement[]; feedback?: string; save_as_rule?: boolean }
+export interface Health {
+  status: string; llm: string; embeddings: string; checkpoints: string
+  review_token_required: boolean; video_max_seconds: number; video_max_mb: number
+}
+export interface Decision { gate_id: number; reviewer: string; revision: number; decision: 'approve' | 'edit' | 'reject' | 'request_changes'; requirements?: Requirement[]; feedback?: string; save_as_rule?: boolean }
 
 export type Policy = 'always' | 'conditional'
 export interface ReqVerdict { req_id: string; requirement_uid: string; version: number; status: 'verified' | 'failed' | 'incomplete' | 'not_simulable'; detail: string; scenario_ids: string[] }
@@ -110,6 +113,8 @@ export interface VideoRecord {
 export interface RoadEvent {
   id: string; kind: string; track_id: number; label: string; start_s: number; end_s: number
   anchor_s: number; anchor_frame: number; scenario_id: string | null; confidence: string
+  match_state?: 'confirmed' | 'candidate' | 'uncertain' | 'no_match' | null
+  proposed_id?: string | null; geometry?: string | null; frames: number[]
   evidence: string; uncertainty: string; match: string; simulation_note: string
   assessments: Record<string, { status: string; reason: string }>
   requirements: {req_id: string; uid: string; version: number; outcome: string; reason: string}[]
@@ -127,11 +132,16 @@ export interface VideoSummary {
 export interface VideoResult {
   id: string; status: VideoRecord['status']; progress: number; error: string | null; filename: string
   video_sha256: string | null; dataset: NexarClip | null; model_info: { id?: string; confidence?: number }
-  processing: { nominal_sample_fps?: number; truncated?: boolean }
+  processing: {
+    nominal_sample_fps?: number; truncated?: boolean; experimental_path_check?: boolean; phase?: string
+    output?: { codec: string; frames: number; width: number; height: number; bytes: number; sha256: string }
+  }
   revision_ref: { run_id: string; revision: number; status_at_start: string; requirements: Requirement[] } | null
   events: RoadEvent[]
   validation: {
+    braking_onsets_s?: number[]; requests?: { at_s: number; track_id: number; source_frame: number }[]
     detections?: number; tracks?: number; internal_missing_samples?: number; excluded?: string
+    deferred_requests?: { at_s: number; source_s: number; frames: number[]; track_id: number; reason: string }[]
     nexar?: { anticipated: boolean; false_alarms: number; lead_time_s: number | null } | null
   }
   fps: number; duration_s: number; width: number; height: number; params: VideoParams; frames: VideoFrame[]; summary: VideoSummary | null
@@ -139,13 +149,15 @@ export interface VideoResult {
 
 export interface RunSummary { id: string; title: string; status: RunStatus; revision: number; created_at: number }
 export interface EngineeringHistory {
+  videos: VideoRecord[]
   id: string; source: string; snapshot: Snapshot
   revisions: {
     revision: number; created_at: number; origin: string; requirements: Requirement[]
     provenance: { model?: string; reviewer?: string }
     changes: { uid: string; id: string; version: number; action: string; fields: Record<string, { before: unknown; after: unknown }> }[]
     evidence: { id: number; stage: string; payload: { checks?: { rule: string; passed: boolean }[]; outcomes?: ScenarioOutcome[] } }[]
-    reviews: { id: number; reviewer: string; decision: string; outcome: string; reviewed_evidence: Record<string, number>; final_evidence: Record<string, number> | null; request: { feedback?: string } }[]
+    reviews: { id: number; reviewer: string; decision: string; outcome: string; created_at: number; finished_at: number | null
+      resulting_revision: number | null; reviewed_evidence: Record<string, number>; final_evidence: Record<string, number> | null; request: { feedback?: string } }[]
   }[]
 }
 

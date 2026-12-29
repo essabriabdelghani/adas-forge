@@ -111,8 +111,12 @@ class RequirementLink(BaseModel):
     outcome: Literal["not_verifiable", "human_review"]
 
 
+MatchState = Literal["confirmed", "candidate", "uncertain", "no_match"]
+
+
 class CaseAssessment(BaseModel):
-    status: Literal["candidate", "mismatch", "insufficient_evidence"]
+    # P0.4 snapshots and the initial speed filter use the legacy vocabulary.
+    status: MatchState | Literal["mismatch", "insufficient_evidence"]
     reason: str
 
 
@@ -128,6 +132,9 @@ class RoadEvent(BaseModel):
     anchor_frame: int
     evidence: str
     scenario_id: str | None
+    proposed_id: str | None = None
+    match_state: MatchState | None = None
+    geometry: str | None = None
     assessments: dict[str, CaseAssessment] = Field(default_factory=dict)
     estimated_closure_mps: float | None = None
     estimated_min_ttc_s: float | None = None
