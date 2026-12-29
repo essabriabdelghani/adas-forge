@@ -6,7 +6,7 @@ Open **Traceability → Engineering history** to reopen a recent run. The source
 
 1. Generate a draft. Each generation attempt creates an immutable revision, including drafts returned to the writer for correction.
 2. Inspect the **Review** and **Verification** pages. The first shows blockers, warnings, the individual test status and exploratory failures. The second shows modeled collision outcomes and a separate timing test matrix.
-3. Enter your name. **Request changes** records your comment, preserves the current draft and checks, and opens a new gate with approval blocked. Save edits to create another revision and run checks again. **Reject and send back to the agent** rejects the whole submitted set and starts a generated redraft. Rejection discards unsaved local edits.
+3. Choose **Improve** to edit the cards. Use **Cancel edits** to restore the saved set, or enter your name and **Save improvements and rerun checks** to create a new revision. Outside edit mode, **Request changes** records a comment and holds the same draft with approval blocked. **Reject and send back to the agent** sends a comment to the writer for a generated redraft.
 4. Approve the exact revision after reviewing its results. The workflow reruns validation, simulation and the exploratory search. Changed evidence requires a fresh decision. A failed or missing mandatory check prevents approval.
 5. Export the approved revision as JSON, SysML text or a Mermaid diagram. The history JSON remains available independently of approval.
 
@@ -69,13 +69,15 @@ An interrupted model call consumes an attempt. Recovery may call the provider ag
 | `POST /api/runs/{id}/review` | Submit an edit, change request, rejection or approval |
 | `GET /api/runs/{id}/export/{sysml or trace}` | Approved artifacts with run and revision references |
 
+When `REVIEW_TOKEN` is configured, send it as a bearer token in the Authorization header. The server rejects an absent or incorrect token with HTTP 403 before dispatching a decision. See [setup and limits](review-and-video.md#review-access).
+
 A decision uses the current `pending_review.revision` and `pending_review.gate_id`. The gate ID identifies the precise review even when the same text is checked again. Every decision requires a nonblank reviewer name. Engineering history displays submission and finish times, the outcome, comments, resulting revision and evidence references.
 
 | Decision | Effect |
 |---|---|
 | `request_changes` | Requires nonblank feedback. Records `changes_requested` against the same revision. The old gate expires. A subsequent edit must change requirement content or membership. A rejection can instead initiate a redraft. |
 | `reject` | Records `rejected` and sends feedback to the writer. A successful redraft returns for a new decision. |
-| `edit` | Records `edited` and checks the replacement set. Approval requires a separate decision. |
+| `edit` | Requires a changed set with unique IDs and nonblank text. Records `edited` and checks the replacement set. Approval requires a separate decision. |
 | `approve` | Rechecks the identified revision and evidence. A successful decision approves the wording. Unverified properties and video assumptions remain open. |
 
 Use the real values from the current snapshot. Only `edit` accepts a non-empty `requirements` array. Submit the entire edited set and preserve existing UID and version fields. Omitted rows are removed. A new row needs an unused display ID and no UID. Send optional `feedback` and `save_as_rule` to retain a reusable rule.

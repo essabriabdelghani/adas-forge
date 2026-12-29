@@ -17,11 +17,14 @@ const VERDICT = {
 interface Props {
   gateId: number; revision: number; blockers: string[]
   model?: SystemModel; requirements: Requirement[]; issues: Issue[]; reasons: string[]; verdicts: ReqVerdict[]
-  adversary: WorstCase[]; onDecide: (d: Decision) => void
+  adversary: WorstCase[]; onDecide: (d: Decision, token?: string) => void
+  submitting: boolean; error: string | null; tokenRequired?: boolean
 }
 
 /** Espace de relecture : les exigences à gauche, la décision toujours visible à droite. */
-export function ReviewWorkspace({ gateId, revision, blockers, model, requirements, issues, reasons, verdicts, adversary, onDecide }: Props) {
+export function ReviewWorkspace({ gateId, revision, blockers, model, requirements, issues, reasons, verdicts, adversary, onDecide, submitting, error, tokenRequired }: Props) {
+  const [editing, setEditing] = useState(false)
+  const [token, setToken] = useState('')
   const [draft, setDraft] = useState<Requirement[]>(requirements)
   const [reviewer, setReviewer] = useState('')
   const [feedback, setFeedback] = useState('')
@@ -31,7 +34,12 @@ export function ReviewWorkspace({ gateId, revision, blockers, model, requirement
   const patch = (id: string, p: Partial<Requirement>) => setDraft((d) => d.map((r) => (keyOf(r) === id ? { ...r, ...p } : r)))
   const toggleBlock = (r: Requirement, bid: string) => patch(keyOf(r), { block_ids: r.block_ids.includes(bid) ? r.block_ids.filter((b) => b !== bid) : [...r.block_ids, bid] })
   const addReq = () => setDraft((d) => [...d, { id: `REQ-${String(Math.max(0, ...[...requirements, ...d].map((q) => Number(q.id.match(/^REQ-(\d+)$/)?.[1] ?? 0))) + 1).padStart(3, '0')}`, text: 'The system shall ', block_ids: [], asil: 'QM', verification: 'test', rationale: '', status: 'draft' }])
-  const invalid = !reviewer.trim() || (asRule && !feedback.trim())
+  const missing = draft.find(r => !r.text.trim() || r.text.trim() === 'The system shall')
+  const problem = !draft.length ? 'Keep at least one requirement.'
+    : missing ? `Complete the text of ${missing.id}.`
+    : !changed ? 'Change at least one requirement to save an improvement.' : ''
+  const invalid = submitting || !reviewer.trim() || (tokenRequired && !token) || (asRule && !feedback.trim())
+  const submit = (decision: Decision) => onDecide(decision, token || undefined)
   const review = { reviewer: reviewer.trim(), gate_id: gateId, revision, feedback: feedback.trim() || undefined, save_as_rule: asRule }
 
   // At-a-glance summary (presentation only).
@@ -67,10 +75,15 @@ export function ReviewWorkspace({ gateId, revision, blockers, model, requirement
           </div>
         </div>
 
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 font-display text-lg font-bold">Requirements {edits > 0 && <span className="pill bg-code-soft text-code">{edits} edited by you</span>}</h2>
-          <button className="btn-quiet !py-1.5" onClick={addReq}><Icon name="plus" /> Add a requirement</button>
+          {editing ? <div className="flex flex-wrap gap-2">
+            <button className="btn-quiet !py-1.5" disabled={submitting} onClick={addReq}><Icon name="plus" /> Add a requirement</button>
+            <button className="btn-quiet !py-1.5" disabled={submitting} onClick={() => { setDraft(requirements); setEditing(false) }}>Cancel edits</button>
+          </div> : <button className="btn-primary" disabled={submitting} onClick={() => setEditing(true)}>Improve</button>}
         </div>
+        {editing && <p className="rounded-lg bg-code-soft p-3 text-sm">Edit the cards below. Enter your name and save improvements in Your decision to run the checks again.</p>}
+        <fieldset className="min-w-0" disabled={!editing || submitting}>
         <ul className="space-y-3">
           {draft.map((r) => {
             const v = changed ? undefined : verdicts.find((x) => x.requirement_uid === r.uid && x.version === r.version)
@@ -90,10 +103,15 @@ export function ReviewWorkspace({ gateId, revision, blockers, model, requirement
                         <Segmented<Asil> small label={`${r.id} ASIL`} value={r.asil} onChange={(a) => patch(keyOf(r), { asil: a })} colorOf={(a) => ASIL_COLOR[a]}
                           options={ASILS.map((a) => ({ value: a, label: a, title: ASIL_COLOR[a].label }))} />
                       </span>
-                      <button className="rounded-md p-1 text-graphite hover:bg-failsoft hover:text-fail" aria-label={`Remove ${r.id}`} onClick={() => setDraft((d) => d.filter((x) => keyOf(x) !== keyOf(r)))}><Icon name="x" /></button>
+                      {editing && <button className="rounded-md p-1 text-graphite hover:bg-failsoft hover:text-fail" aria-label={`Remove ${r.id}`} onClick={() => setDraft((d) => d.filter((x) => keyOf(x) !== keyOf(r)))}><Icon name="x" /></button>}
                     </span>
                   </div>
-                  <textarea aria-label={`${r.id} text`} value={r.text} rows={2} className="w-full text-[15px] leading-snug" onChange={(e) => patch(keyOf(r), { text: e.target.value })} />
+                  {editing ? <textarea autoFocus={r === draft[0]} aria-label={`${r.id} text`} value={r.text} rows={2} className="w-full text-[15px] leading-snug" onChange={(e) => patch(keyOf(r), { text: e.target.value })} />
+                    : <p className="whitespace-pre-wrap text-[15px]">{r.text}</p>}
+                  {editing && <label className="block text-sm">Rationale
+                    <textarea aria-label={`${r.id} rationale`} className="mt-1 w-full" value={r.rationale}
+                      onChange={e => patch(keyOf(r), { rationale: e.target.value })} />
+                  </label>}
                   <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={`${r.id} satisfied by`}>
                     <span className="mr-1 flex items-center gap-1 text-xs text-graphite"><Icon name="link" className="h-3 w-3" />Satisfied by</span>
                     {model?.blocks.map((b) => {
@@ -111,7 +129,7 @@ export function ReviewWorkspace({ gateId, revision, blockers, model, requirement
                   </div>
                   {(r.rationale || v?.detail) && (
                     <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-graphite">
-                      {r.rationale && <p><span className="font-semibold text-ink">Why:</span> {r.rationale}</p>}
+                      {!editing && r.rationale && <p><span className="font-semibold text-ink">Why:</span> {r.rationale}</p>}
                       {v?.detail && <p><span className="font-semibold text-ink">Simulation:</span> {v.detail}</p>}
                     </div>
                   )}
@@ -120,18 +138,22 @@ export function ReviewWorkspace({ gateId, revision, blockers, model, requirement
             )
           })}
         </ul>
+        </fieldset>
       </div>
 
-      <aside className="space-y-4 xl:sticky xl:top-[68px]" aria-label="Your decision">
+      <aside className="space-y-4 xl:sticky xl:top-[68px] xl:max-h-[calc(100vh-84px)] xl:overflow-y-auto" aria-label="Your decision">
         <div className="overflow-hidden rounded-xl border-2 border-signal bg-sheet shadow-lift">
           <h2 className="flex items-center gap-2.5 border-b border-signal bg-signalsoft px-5 py-3 font-display text-[15px] font-bold">
             <span className="relative h-2.5 w-2.5"><span className="absolute inset-0 rounded-full bg-signal motion-safe:animate-ping2" /><span className="absolute inset-0 rounded-full bg-signal" /></span>
             Your decision <span className="ml-auto text-xs font-normal text-graphite">the run is paused</span>
           </h2>
-          <div className="space-y-4 p-5">
+          <fieldset disabled={submitting} className="min-w-0 space-y-4 p-5">
             <label className="block text-sm font-semibold">Reviewer name
               <input className="mt-1 w-full" value={reviewer} required maxLength={128} autoComplete="name" onChange={(e) => setReviewer(e.target.value)} />
             </label>
+            {tokenRequired && <label className="block text-sm font-semibold">Reviewer access token
+              <input className="mt-1 w-full" type="password" required autoComplete="off" value={token} onChange={e => setToken(e.target.value)} />
+            </label>}
             {blockers.length > 0 && <div role="alert" className="space-y-1 rounded-lg bg-failsoft p-3 text-sm text-fail">
               <strong>Approval blocked for revision {revision}</strong>
               {blockers.map((b, i) => <p key={i}>{b}</p>)}
@@ -162,20 +184,31 @@ export function ReviewWorkspace({ gateId, revision, blockers, model, requirement
               <span><span className="flex items-center gap-1 font-semibold"><Icon name="brain" className="h-3.5 w-3.5 text-mem" />Remember as a rule</span><span className="text-xs text-graphite">Relevant future drafts may recall this rule.</span></span>
             </label>
             <div className="space-y-2 border-t border-rule pt-4">
-              <button className="btn-primary w-full !py-3" disabled={invalid || (changed ? !draft.length : blockers.length > 0)}
-                onClick={() => onDecide(changed ? { ...review, decision: 'edit', requirements: draft } : { ...review, decision: 'approve' })}>
-                <Icon name="check" /> {changed ? 'Save edits and rerun checks' : 'Approve revision ' + revision}
+              {error && <p role="alert" className="text-sm text-fail">{error}</p>}
+              {submitting && <p role="status">Submitting decision…</p>}
+              {editing && problem && <p role="status" className="text-sm text-graphite">{problem}</p>}
+              {!reviewer.trim() && <p className="text-xs text-graphite">Enter a reviewer name to submit a decision.</p>}
+              {tokenRequired && !token && <p className="text-xs text-graphite">Enter your reviewer access token to submit.</p>}
+              {asRule && !feedback.trim() && <p className="text-sm text-fail">Write a comment to save as a rule.</p>}
+              {editing ? <button className="btn-primary w-full !py-3" disabled={invalid || !!problem}
+                onClick={() => submit({ ...review, decision: 'edit', requirements: draft })}>
+                <Icon name="check" /> Save improvements and rerun checks
+              </button> : <>
+              <button className="btn-primary w-full !py-3" disabled={invalid || blockers.length > 0}
+                onClick={() => submit({ ...review, decision: 'approve' })}>
+                <Icon name="check" /> Approve revision {revision}
               </button>
-              <button className="btn-quiet w-full" disabled={invalid || changed || !feedback.trim()} onClick={() => onDecide({ ...review, decision: 'request_changes' })}>
+              <button className="btn-quiet w-full" disabled={invalid || !feedback.trim()} onClick={() => submit({ ...review, decision: 'request_changes' })}>
                 Request changes
               </button>
-              <button className="btn-signal w-full" disabled={invalid || !feedback.trim()} onClick={() => onDecide({ ...review, decision: 'reject' })}>
+              <button className="btn-signal w-full" disabled={invalid || !feedback.trim()} onClick={() => submit({ ...review, decision: 'reject' })}>
                 <Icon name="back" /> Reject and send back to the agent
               </button>
-              <p className="text-xs text-graphite">{changed ? 'Save edits for a new review. Rejection discards local edits.' : 'Request changes to hold this draft for editing. Reject to have the agent write another draft. Both actions need a comment.'}</p>
+              <p className="text-xs text-graphite">Request changes to hold this draft for editing. Reject to have the agent write another draft. Both actions need a comment.</p>
+              </>}
               <p className="text-xs text-graphite">Approval covers wording only. Vehicle safety remains unverified.</p>
             </div>
-          </div>
+          </fieldset>
         </div>
       </aside>
     </div>

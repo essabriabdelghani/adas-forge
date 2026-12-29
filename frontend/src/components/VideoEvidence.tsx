@@ -64,6 +64,9 @@ export function VideoEvidence({ result, onSeek }: { result: VideoResult; onSeek?
                 <p>{sim.simulation.simulator} · {readable(sim.simulation.outcome)}
                   {sim.simulation.outcome === 'collision' && ` · modeled relative impact ${sim.impact_speed_kph.toFixed(1)} km/h`}</p>
                 <p>Estimated gap {sim.initial_gap_m.toFixed(1)} m · inferred target speed {sim.obstacle_kph.toFixed(1)} km/h</p>
+                {sim.simulation.metrics && <p>Modeled ego speed {sim.simulation.metrics.initial_speed_kph.toFixed(1)} → {sim.simulation.metrics.final_speed_kph.toFixed(1)} km/h
+                  {' · '}peak deceleration {sim.simulation.metrics.peak_decel_mps2.toFixed(2)} m/s²
+                  {' · '}final gap {sim.simulation.metrics.remaining_gap_m.toFixed(2)} m</p>}
                 <p>Simulated brake onset {time(sim.predicted_braking_s)} · replay onset {time(sim.replay_braking_s)} · difference {time(sim.difference_s)}</p>
                 <p className="text-xs text-cockpit-dim">Times use the clip clock. No measured brake signal is available.</p>
               </div>}

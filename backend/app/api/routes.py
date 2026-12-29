@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import secrets
 import time
 from contextlib import contextmanager
 
@@ -10,6 +11,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from typing import Literal
 
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from app.deps import Container, get_container
 from app.datasets import DatasetError
@@ -23,6 +25,7 @@ from app.judge.mermaid_parser import parse_mermaid
 from app.judge.model_checker import check_model
 from app.engineering import RunConflict, RunNotFound
 from app.reliability import Failure, guard
+from app.vision.render import validate_upload
 from app.vision.schemas import VideoParams
 from app.vision.service import ALLOWED, VideoNotFound
 
@@ -55,7 +58,9 @@ def c() -> Container:
 @router.get("/health")
 def health():
     k = c()
-    return {"status": "ok", "llm": k.llm.label, "embeddings": k.memory.embedder.name, "checkpoints": k.settings.checkpoint_backend}
+    return {"status": "ok", "llm": k.llm.label, "embeddings": k.memory.embedder.name, "checkpoints": k.settings.checkpoint_backend,
+            "review_token_required": k.settings.review_token is not None,
+            "video_max_seconds": k.settings.video_max_seconds, "video_max_mb": k.settings.video_max_mb}
 
 
 @router.get("/examples")
@@ -125,7 +130,11 @@ def recover_run(run_id: str):
 
 
 @router.post("/runs/{run_id}/review")
-def review(run_id: str, body: ReviewDecision):
+def review(run_id: str, body: ReviewDecision, request: Request):
+    token = c().settings.review_token
+    if token is not None and not secrets.compare_digest(
+            request.headers.get("authorization", "").encode(), f"Bearer {token.get_secret_value()}".encode()):
+        raise HTTPException(403, "A valid reviewer access token is required.")
     try:
         c().runs.review(run_id, body.model_dump(mode="json"))
     except Failure as exc:
@@ -326,6 +335,10 @@ async def upload_video(file: UploadFile = File(...), ego_speed_kph: float = Form
                 out.write(chunk)
         if not size:
             raise HTTPException(422, "Empty video.")
+        try:
+            await run_in_threadpool(validate_upload, dest, k.settings.video_max_seconds)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
         with _video_errors():
             k.videos.start(vid, file.filename or dest.name, params)
     except Exception:
@@ -348,6 +361,14 @@ def video_file(video_id: str):
     with _video_errors():
         path = c().videos.video_path(video_id)
     return FileResponse(path, media_type=mimetypes.guess_type(path.name)[0] or "video/mp4")
+
+
+@router.get("/video/{video_id}/processed")
+def processed_video(video_id: str, download: bool = False):
+    with _video_errors():
+        path = c().videos.processed_path(video_id)
+    return FileResponse(path, media_type="video/mp4",
+                        filename=f"adas-replay-{video_id}.mp4" if download else None)
 
 
 @router.get("/detectors")

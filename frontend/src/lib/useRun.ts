@@ -12,6 +12,8 @@ export function useRun() {
   const [browsing, setBrowsing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [syncError, setSyncError] = useState<string | null>(null)
+  const inFlight = useRef(new Set<string>())
+  const [submitting, setSubmitting] = useState(false)
   const request = useRef(0)
   const active = useRef<string | null>(null)
 
@@ -47,37 +49,57 @@ export function useRun() {
 
   const open = useCallback(async (id: string, fromHistory = true) => {
     active.current = id
+    setSubmitting(inFlight.current.has(id))
     setBrowsing(fromHistory)
     setError(null); setSyncError(null); setEvents([]); setSnap(null); setRunId(id)
     await refresh(id)
   }, [refresh])
 
+  // Restore only a run ID. The server owns the current revision and gate.
+  useEffect(() => {
+    const id = sessionStorage.getItem('adas.review')
+    if (id && /^[a-f0-9]{32}$/.test(id)) void open(id, false)
+  }, [open])
+
+  useEffect(() => {
+    if (runId && snap && ['waiting_review', 'completed'].includes(snap.status)) {
+      sessionStorage.setItem('adas.review', runId)
+    }
+  }, [runId, snap])
+
   const start = useCallback(async (source: string, title: string, policy: Policy) => {
+    sessionStorage.removeItem('adas.review')
     active.current = null
     setRunId(null)
     setError(null); setSyncError(null); setEvents([]); setSnap(null)
     try { await open((await api.startRun(source, title, policy)).run_id, false) } catch (e) { setError((e as Error).message) }
   }, [open])
 
-  const resume = useCallback(async (decision?: Decision) => {
-    if (!runId) return
+  const resume = useCallback(async (decision?: Decision, token?: string) => {
+    if (!runId || inFlight.current.has(runId)) return
+    inFlight.current.add(runId)
+    setSubmitting(true)
     setError(null)
     try {
-      if (decision) await api.review(runId, decision)
+      if (decision) await api.review(runId, decision, token)
       else await api.recover(runId)
       if (active.current !== runId) return
       setBrowsing(false)
-      setSnap((s) => (s ? { ...s, status: 'running', pending_review: null } : s))
-      void refresh(runId)
+      setSnap(s => s && (decision ? s.pending_review?.gate_id === decision.gate_id : s.status === 'interrupted')
+        ? { ...s, status: 'running', pending_review: null } : s)
+      await refresh(runId)
     } catch (e) {
       if (active.current === runId) {
         setError((e as Error).message)
         await refresh(runId)
       }
+    } finally {
+      inFlight.current.delete(runId)
+      if (active.current === runId) setSubmitting(false)
     }
   }, [runId, refresh])
 
-  const review = useCallback((d: Decision) => resume(d), [resume])
+  const review = useCallback((d: Decision, token?: string) => resume(d, token), [resume])
   const recover = useCallback(async () => {
     if (snap?.status === 'interrupted') await resume()
   }, [snap?.status, resume])
@@ -95,8 +117,11 @@ export function useRun() {
     return () => { live = false; window.clearTimeout(timer) }
   }, [runId, snap?.status, syncError, refresh])
 
-  const reset = useCallback(() => { active.current = null; setRunId(null); setEvents([]); setSnap(null); setError(null); setSyncError(null) }, [])
+  const reset = useCallback(() => {
+    sessionStorage.removeItem('adas.review')
+    active.current = null; setRunId(null); setEvents([]); setSnap(null); setError(null); setSyncError(null)
+  }, [])
 
   const status = snap?.status ?? (runId ? 'running' : null)
-  return { runId, events, snap, status, error: error ?? syncError, start, open, browsing, review, recover, reset }
+  return { runId, events, snap, status, error: error ?? syncError, start, open, browsing, review, submitting, recover, reset }
 }

@@ -67,8 +67,7 @@ class RunService:
             raise RunConflict("The matching execution checkpoint is unavailable.")
         if d.decision == "edit":
             proposed = assign_identities([Requirement(**q) for q in snap["requirements"]], d.requirements, human=True)
-            if ((state.values.get("decision") or {}).get("decision") == "request_changes"
-                    and not changes(snap["requirements"], [q.model_dump(mode="json") for q in proposed])):
+            if not changes(snap["requirements"], [q.model_dump(mode="json") for q in proposed]):
                 raise ValueError("Change at least one requirement before resubmitting.")
         request = d.model_dump(mode="json")
         owner = uuid.uuid4().hex

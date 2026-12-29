@@ -106,6 +106,12 @@ class ReviewDecision(BaseModel):
             raise ValueError("Describe the requested changes.")
         if self.decision == "edit" and not self.requirements:
             raise ValueError("An edit requires a non-empty replacement set.")
+        if self.requirements:
+            ids = set()
+            for requirement in self.requirements:
+                if not requirement.id.strip() or requirement.id in ids or not requirement.text.strip():
+                    raise ValueError("Every requirement needs a unique ID and non-empty text.")
+                ids.add(requirement.id)
         if self.decision != "edit" and self.requirements is not None:
             raise ValueError("Only edit may supply requirements. Approve the reviewed revision separately.")
         if self.save_as_rule and not (self.feedback or "").strip():

@@ -35,7 +35,7 @@ export interface DatasetContext {
 }
 export interface Snapshot {
   error?: ExecutionError | string; dataset?: DatasetContext; recoveries?: number
-  revision: number; blockers: string[]; approval?: { reviewer: string; revision: number; time: number; review_id: number }
+  revision: number; origin?: string; blockers: string[]; approval?: { reviewer: string; revision: number; time: number; review_id: number }
   id: string; title: string; status: RunStatus; model?: SystemModel; model_issues: Issue[]
   requirements: Requirement[]; validation_issues: Issue[]; trace: { source_id: string; target_id: string; relation: string }[]
   memories: MemoryItem[]; pending_review: PendingReview | null
@@ -75,7 +75,10 @@ export type SimulationPreview = Omit<SimResult, 'simulation_id'>
 export type MemoryKind = 'semantic' | 'episodic' | 'procedural'
 export interface MemoryItem { id: string; kind: MemoryKind; text: string; meta: Record<string, any>; created_at: number; score?: number }
 export interface Example { id: string; title: string; source: string }
-export interface Health { status: string; llm: string; embeddings: string; checkpoints: string }
+export interface Health {
+  status: string; llm: string; embeddings: string; checkpoints: string
+  review_token_required: boolean; video_max_seconds: number; video_max_mb: number
+}
 export interface Decision { gate_id: number; reviewer: string; revision: number; decision: 'approve' | 'edit' | 'reject' | 'request_changes'; requirements?: Requirement[]; feedback?: string; save_as_rule?: boolean }
 
 export type Policy = 'always' | 'conditional'
@@ -129,10 +132,14 @@ export interface VideoSummary {
 export interface VideoResult {
   id: string; status: VideoRecord['status']; progress: number; error: string | null; filename: string
   video_sha256: string | null; dataset: NexarClip | null; model_info: { id?: string; confidence?: number }
-  processing: { nominal_sample_fps?: number; truncated?: boolean; experimental_path_check?: boolean }
+  processing: {
+    nominal_sample_fps?: number; truncated?: boolean; experimental_path_check?: boolean; phase?: string
+    output?: { codec: string; frames: number; width: number; height: number; bytes: number; sha256: string }
+  }
   revision_ref: { run_id: string; revision: number; status_at_start: string; requirements: Requirement[] } | null
   events: RoadEvent[]
   validation: {
+    braking_onsets_s?: number[]; requests?: { at_s: number; track_id: number; source_frame: number }[]
     detections?: number; tracks?: number; internal_missing_samples?: number; excluded?: string
     deferred_requests?: { at_s: number; source_s: number; frames: number[]; track_id: number; reason: string }[]
     nexar?: { anticipated: boolean; false_alarms: number; lead_time_s: number | null } | null

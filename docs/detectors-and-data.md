@@ -60,6 +60,7 @@ The runner checks the frozen summary files, review gate and video history. It re
 | `GET /api/video` | Latest 50 analyses |
 | `GET /api/video/{id}` | Poll progress or retrieve the complete evidence JSON |
 | `GET /api/video/{id}/file` | Replay the source after an identity check |
+| `GET /api/video/{id}/processed` | Stream the [annotated H.264 replay](review-and-video.md#processed-video) for a completed new job. Append `?download=true` for an attachment. |
 | `POST /api/video/{id}/interrupt` | Stop an active job. A late worker cannot replace its terminal state. |
 
 Supply both `run_id` and `revision` and the matching controller settings to link a published AEB revision. The API also accepts unlinked analyses. Uploaded videos receive no Nexar labels. A partial clip or a replay with a nonzero speed offset gets no Nexar score. The tracker keeps one identity per detection and allows up to two missing samples. Video history stays separate from verification, reviews and approval evidence.

@@ -5,7 +5,7 @@ import type { NexarClip, VideoRecord } from './types'
 export const API = import.meta.env.VITE_API_URL ?? ''
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API}/api${path}`, { headers: { 'Content-Type': 'application/json' }, ...init })
+  const res = await fetch(`${API}/api${path}`, { ...init, headers: { 'Content-Type': 'application/json', ...init?.headers } })
   if (!res.ok) {
     const detail = (await res.json().catch(() => null))?.detail
     const message = Array.isArray(detail) ? detail.map(item => item.msg).join(' · ')
@@ -26,7 +26,9 @@ export const api = {
   recover: (id: string) => call<{run_id: string}>(`/runs/${id}/recover`, post({})),
   history: (id: string) => call<EngineeringHistory>(`/runs/${id}/history`),
   getRun: (id: string) => call<Snapshot>(`/runs/${id}`),
-  review: (id: string, d: Decision) => call<{ ok: boolean }>(`/runs/${id}/review`, post(d)),
+  review: (id: string, d: Decision, token?: string) => call<{ ok: boolean }>(`/runs/${id}/review`, {
+    ...post(d), headers: token ? { Authorization: `Bearer ${token}` } : {},
+  }),
   simulate: (s: Partial<Scenario>) => call<SimResult>('/simulate', post(s)),
   preview: (s: Partial<Scenario>) => call<SimulationPreview>('/simulate/preview', post(s)),
   scenarios: () => call<Scenario[]>('/simulate/scenarios'),
@@ -42,9 +44,12 @@ export const api = {
   uploadVideo: async (file: File, p: VideoParams) => {
     const fd = new FormData()
     fd.append('file', file)
-    Object.entries(p).forEach(([k, v]) => fd.append(k, String(v)))
+    Object.entries(p).forEach(([k, v]) => { if (v != null) fd.append(k, String(v)) })
     const res = await fetch(`${API}/api/video`, { method: 'POST', body: fd })
-    if (!res.ok) { const d = await res.json().catch(() => null); throw new Error(d?.detail ? String(d.detail) : `${res.status} ${res.statusText}`) }
+    if (!res.ok) {
+      const detail = (await res.json().catch(() => null))?.detail
+      throw new Error(Array.isArray(detail) ? detail.map(item => item.msg).join(' · ') : detail || res.statusText)
+    }
     return (await res.json()) as { video_id: string }
   },
   detectors: () => call<Detectors>('/detectors'),
@@ -54,6 +59,7 @@ export const api = {
   interruptVideo: (id: string) => call<{ ok: boolean }>(`/video/${id}/interrupt`, post({})),
   videoEvidence: (id: string) => `${API}/api/video/${id}`,
   getVideo: (id: string) => call<VideoResult>(`/video/${id}`),
+  processedUrl: (id: string, download = false) => `${API}/api/video/${id}/processed${download ? '?download=true' : ''}`,
   videoUrl: (id: string) => `${API}/api/video/${id}/file`,
   memory: (kind?: string) => call<MemoryItem[]>(`/memory${kind ? `?kind=${kind}` : ''}`),
   addMemory: (kind: string, text: string) => call<MemoryItem>('/memory', post({ kind, text })),

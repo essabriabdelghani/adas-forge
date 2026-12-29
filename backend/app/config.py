@@ -2,7 +2,7 @@
 import os
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from functools import lru_cache
 
 from dotenv import load_dotenv
@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     video_max_seconds: int = Field(60, ge=1, le=3600)
     video_max_mb: int = Field(300, ge=1)
 
+    review_token: SecretStr | None = Field(default=None, min_length=1)
     hitl_policy: Literal["conditional", "always"] = "conditional"  # conditional | always
     hitl_min_asil: str = "C"  # seuil d'escalade vers l'humain
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"

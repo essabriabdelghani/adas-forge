@@ -53,13 +53,18 @@ function ReviewVideos({ id, revision }: { id: string; revision: number }) {
   </section>
 }
 
-export function ReviewPage({ run, go }: { run: Run; go: (v: View) => void }) {
+export function ReviewPage({ run, go, tokenRequired }: { run: Run; go: (v: View) => void; tokenRequired?: boolean }) {
   const snap = run.snap, pending = snap?.pending_review
   if (!run.runId) return <EmptyState icon="user" title="Nothing to review yet" text="Generate requirements first. The agents will pause here when they need your decision." action={<button className="btn-primary" onClick={() => go('diagram')}>Go to the diagram <Icon name="arrow" /></button>} />
 
   if (pending) {
-    return <><ReviewVideos key={run.runId + '/' + pending.revision} id={run.runId} revision={pending.revision} />
-    <ReviewWorkspace key={pending.gate_id} gateId={pending.gate_id} revision={pending.revision} blockers={pending.blockers} model={snap?.model} requirements={pending.requirements}
+    return <>
+    {snap?.origin === 'edited' && <p role="status" className="mb-4 rounded-xl bg-passsoft p-3 text-pass">
+      Improvements saved as revision {pending.revision}. Review the updated checks before approval.
+    </p>}
+    <ReviewVideos key={run.runId + '/' + pending.revision} id={run.runId} revision={pending.revision} />
+    <ReviewWorkspace key={run.runId + '/' + pending.gate_id} submitting={run.submitting} tokenRequired={tokenRequired}
+      error={run.error} gateId={pending.gate_id} revision={pending.revision} blockers={pending.blockers} model={snap?.model} requirements={pending.requirements}
       issues={pending.issues} reasons={pending.reasons ?? []} verdicts={pending.verification?.verdicts ?? []} adversary={pending.adversary ?? []} onDecide={run.review} />
     </>
   }

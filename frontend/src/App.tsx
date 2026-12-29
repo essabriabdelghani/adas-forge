@@ -38,7 +38,7 @@ const PAGES: Record<Exclude<View, 'overview'>, PageInfo> = {
   review: {
     eyebrow: 'Step 3 · Human in the loop', icon: 'user', title: 'Your review',
     subtitle: <>You are the last line of defence (<Term k="HITL" />): edit, approve, or send the draft back with a comment the agents can remember.</>,
-    guide: [<>Each card is one requirement. The coloured edge is the simulation verdict; the <Term k="ASIL" /> scale is its risk class.</>, 'Edit text, ASIL, linked blocks or verification method directly in the card.', 'The decision panel on the right is always visible: approve, or write a comment and send it back.'],
+    guide: [<>Each card is one requirement. The coloured edge is the simulation verdict; the <Term k="ASIL" /> scale is its risk class.</>, 'Choose Improve to edit wording, rationale, ASIL, links or verification method.', 'Save changes to rerun checks. Approve the new revision separately.'],
   },
   verify: {
     eyebrow: 'Step 4 · Physics', icon: 'gauge', title: 'Simulation and risk',
@@ -47,7 +47,7 @@ const PAGES: Record<Exclude<View, 'overview'>, PageInfo> = {
   },
   video: {
     eyebrow: 'Step 5 · Real world', icon: 'film', title: 'Video replay',
-    subtitle: <>Run the <Term k="AEB" /> logic on real dashcam footage: the system finds the vehicle ahead, estimates the <Term k="TTC">time-to-collision</Term> and shows when it would have braked.</>,
+    subtitle: <>Run the <Term k="AEB" /> logic on real dashcam footage: inspect detections, estimated <Term k="TTC">time-to-collision</Term> and simulated braking. Download the annotated replay.</>,
     guide: ['Get a clip filmed through the windscreen with a car ahead.', 'Set your speed; the AEB parameters come from the current revision.', 'Play the replay: boxes, distance and TTC are drawn on the video, synchronised with the charts.'],
   },
   trace: {
@@ -170,7 +170,7 @@ export default function App() {
             )}
           </div>
 
-          {run.error && <p role="alert" className="mb-5 flex gap-2 rounded-xl border border-fail/40 bg-failsoft p-3 text-sm text-fail"><Icon name="alert" className="mt-0.5 h-4 w-4 shrink-0" />{run.error}</p>}
+          {run.error && !(view === 'review' && snap?.pending_review) && <p role="alert" className="mb-5 flex gap-2 rounded-xl border border-fail/40 bg-failsoft p-3 text-sm text-fail"><Icon name="alert" className="mt-0.5 h-4 w-4 shrink-0" />{run.error}</p>}
           {status === 'interrupted' && view !== 'agents' && (
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-signal bg-signalsoft p-4">
               <p className="font-semibold">This run was interrupted. Check its history and recovery options.</p>
@@ -190,9 +190,9 @@ export default function App() {
           {view === 'overview' && <OverviewPage run={run} go={setView} health={health} onDemo={launchDemo} busy={busy} />}
           {view === 'diagram' && <DiagramPage source={source} setSource={setSource} policy={policy} setPolicy={setPolicy} busy={busy} onRun={(t) => run.start(source, t, policy)} />}
           {view === 'agents' && <AgentsPage run={run} go={setView} />}
-          {view === 'review' && <ReviewPage run={run} go={setView} />}
+          {view === 'review' && <ReviewPage run={run} go={setView} tokenRequired={health?.review_token_required} />}
           {view === 'verify' && <VerifyPage run={run} scenario={scenario} setScenario={setScenario} />}
-          {view === 'video' && <VideoPage run={run} />}
+          {view === 'video' && <VideoPage run={run} health={health} />}
           {view === 'trace' && <RevisionHistory run={run} />}
           {view === 'trace' && (hasReqs
             ? <TraceView snap={snap} />
