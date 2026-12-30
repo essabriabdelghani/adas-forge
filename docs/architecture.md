@@ -9,7 +9,11 @@ Who talks to whom. The LLM provider is behind LiteLLM, so switching Gemini, Groq
 flowchart LR
   U([Engineer]) --> FE["Frontend<br/>React + Tailwind + React Flow"]
   FE <-->|REST + SSE| API["FastAPI gateway"]
-  API --> RUN["Run service<br/>thread per run"]
+  API --> W["Worker admission and shutdown"]
+  W --> RUN["Run service<br/>thread per active run or review"]
+  W --> V["Video service<br/>two concurrent jobs per process"]
+  V --> DB
+  V --> FILES[("Original and rendered videos")]
   RUN --> G["LangGraph orchestrator<br/>agents + judge + human gate"]
   RUN --> DB[("Engineering history<br/>revisions, evidence, reviews, workers")]
   G --> DB
@@ -20,6 +24,8 @@ flowchart LR
   G --> J["Deterministic judge<br/>Mermaid parser, model checker,<br/>requirement validator, AEB simulator"]
   API --> J
 ```
+
+The FastAPI lifespan owns one container per process. Its run and video services share worker admission and shutdown tracking. The memory database and the SQLite checkpoint saver stay open while admitted work drains. Engineering history uses short-lived transactions. The [operations guide](production-quality.md) explains storage probes, timeouts and recovery.
 
 ## LangGraph state machine (steps 3 to 7)
 
@@ -189,13 +195,15 @@ flowchart LR
 
 ## Deployment targets
 
-Local Docker is implemented. The free-cloud and Azure columns are targets: same containers, different configuration.
+The local Compose configuration waits for the API storage probe before starting nginx. [Runtime verification is pending](production-quality-verification.md). The cloud and Azure diagrams describe possible future deployments.
 
 ```mermaid
 flowchart LR
-  subgraph Local["Local: docker compose"]
-    LF["frontend (nginx)"] --> LB["backend (FastAPI)"]
-    LB --> LD[("volume: data/")]
+  subgraph Local["Local Compose configuration"]
+    LF["nginx on 127.0.0.1 port 8081"] -->|API and SSE| LB["FastAPI on 127.0.0.1 port 8000"]
+    LP["GET /api/ready"] --> LB
+    LP -. healthy before startup .-> LF
+    LB --> LD[("adasforge-data mounted at /data")]
   end
   subgraph Free["Zero-cost cloud (target)"]
     VF["Vercel / Cloudflare Pages"] --> HB["Hugging Face Spaces / Render"]

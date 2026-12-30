@@ -5,10 +5,14 @@ services:
     environment:
       DATA_DIR: /data
     volumes: [adasforge-data:/data]
-    ports: ["8000:8000"]
+    init: true
+    stop_grace_period: ${ADAS_STOP_GRACE_PERIOD:-60s}
+    ports: ["127.0.0.1:${ADAS_BACKEND_PORT:-8000}:8000"]
   frontend:
     build: ./frontend
-    depends_on: [backend]
-    ports: ["8081:80"]
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports: ["127.0.0.1:${ADAS_FRONTEND_PORT:-8081}:80"]
 volumes:
   adasforge-data:

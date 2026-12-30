@@ -15,9 +15,9 @@ from app.domain.models import Issue, Requirement, ReviewAction, SystemModel, Tra
 from app.executions import state_key
 from app.graph.state import RunState
 from app.memory.long_term import MemoryHit
+from app.observability import event
 from app.reliability import ATTEMPT, MODEL_CALL, Failure, classify, guard
 
-log = logging.getLogger(__name__)
 STATE = TypeAdapter(RunState)
 REVISION = {"revision", "origin", "requirements", "verification", "verify_feedback", "adversary",
             "validation_issues", "validation_checks", "gate_reasons", "blockers", "trace", "auto",
@@ -159,6 +159,14 @@ def instrument(node, fn, route, destinations, history, settings, bus):
         limit = min(settings.llm_max_attempts, state.get("model_attempts_limit", settings.llm_max_attempts))
         first = history.model_attempt(rid, step, node, limit) if model_call else 1
         for attempt in range(first, max(first, limit) + 1):
+            started = time.monotonic()
+
+            def report(status, category=None):
+                level = logging.WARNING if category else logging.INFO
+                event("agent.execution", level, run_id=rid, node=node, agent=agent, step=step,
+                      attempt=attempt, status=status, category=category,
+                      duration_ms=round((time.monotonic() - started) * 1000, 1))
+
             key = history.start_step(rid, step, node, agent, attempt, state.get("revision", 0))
             valid = False
             checked = None
@@ -182,6 +190,7 @@ def instrument(node, fn, route, destinations, history, settings, bus):
                     history.end_step(rid, key, "reused", valid=True, checked=True, next_node=target,
                                      refs=references({**state, **cached}), validation="recovered",
                                      revision=cached.get("revision", state.get("revision", 0)))
+                    report("reused")
                     return cached
                 if attempt > limit:
                     raise Failure("limit")
@@ -202,10 +211,12 @@ def instrument(node, fn, route, destinations, history, settings, bus):
                     history.end_step(rid, key, "succeeded", valid=True, checked=True, validation=result,
                                      next_node=target, refs=refs, input_key=state_key(state), output=patch,
                                      error=error, revision=merged.get("revision", 0))
+                report("succeeded")
                 return patch
             except GraphInterrupt:
                 history.end_step(rid, key, "waiting_review", valid=True, validation="pending",
                                  refs=references(state))
+                report("waiting_review")
                 raise
             except Exception as exc:
                 failure = classify(exc, default)
@@ -213,8 +224,7 @@ def instrument(node, fn, route, destinations, history, settings, bus):
                          and attempt < limit)
                 history.end_step(rid, key, "retry" if retry else "failed", valid=valid, checked=checked,
                                  refs=references(state) if valid else {}, error=failure.info())
-                log.warning("run=%s node=%s attempt=%d category=%s retry=%s",
-                            rid, node, attempt, failure.category, retry)
+                report("retry" if retry else "failed", failure.category)
                 if not retry:
                     raise failure from None
                 delay = settings.retry_backoff_s * 2 ** (attempt - 1)
@@ -227,7 +237,8 @@ def instrument(node, fn, route, destinations, history, settings, bus):
     def run(state: RunState, config):
         try:
             return execute(state, config)
-        except sqlite3.Error:
+        except sqlite3.Error as exc:
+            event("storage.error", logging.ERROR, phase="journal", node=node, sqlite_code=getattr(exc, "sqlite_errorcode", None))
             # Journal failures must not be mistaken for LangGraph saver outages.
             raise Failure("persistence") from None
 

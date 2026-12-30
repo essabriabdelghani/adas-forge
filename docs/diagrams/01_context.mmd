@@ -1,7 +1,11 @@
 flowchart LR
   U([Engineer]) --> FE["Frontend<br/>React + Tailwind + React Flow"]
   FE <-->|REST + SSE| API["FastAPI gateway"]
-  API --> RUN["Run service<br/>thread per run"]
+  API --> W["Worker admission and shutdown"]
+  W --> RUN["Run service<br/>thread per active run or review"]
+  W --> V["Video service<br/>two concurrent jobs per process"]
+  V --> DB
+  V --> FILES[("Original and rendered videos")]
   RUN --> G["LangGraph orchestrator<br/>agents + judge + human gate"]
   RUN --> DB[("Engineering history<br/>revisions, evidence, reviews, workers")]
   G --> DB

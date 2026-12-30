@@ -16,5 +16,9 @@ def make_checkpointer(settings: Settings):
 
         Path(settings.data_dir).mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(Path(settings.data_dir) / "checkpoints.db"), check_same_thread=False)
-        return SqliteSaver(conn)
+        try:
+            return SqliteSaver(conn)
+        except Exception:
+            conn.close()
+            raise
     return MemorySaver()

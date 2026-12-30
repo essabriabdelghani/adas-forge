@@ -13,6 +13,8 @@ Draw (or paste) a Mermaid block diagram of an automotive function such as AEB. A
 
 The built-in mock supports offline workflow tests. Live providers and uncached video detectors require separate setup.
 
+For shutdown, storage checks, request IDs and deployment, see the [operations guide](docs/production-quality.md) and [local verification record](docs/production-quality-verification.md).
+
 ## Quick start
 [Architecture](docs/architecture.md) · [Interface](docs/ui-ux-design.md) · [AEB equations, scenarios and validation](docs/aeb-physics.md)
 
@@ -21,13 +23,13 @@ The built-in mock supports offline workflow tests. Live providers and uncached v
 cd backend && python -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
 python -m pytest -q                      # offline tests using temporary storage
-python -m uvicorn app.main:app --reload  # http://localhost:8000/docs
+python -m uvicorn app.main:app --reload --no-access-log  # http://localhost:8000/docs
 
 # Frontend (Node 20+), in another terminal
-cd frontend && npm install && npm run dev   # http://localhost:5173
+cd frontend && npm ci && npm run dev   # http://localhost:5173
 ```
 
-Or everything at once: `docker compose up --build` then open http://localhost:8081.
+With a running Linux engine, follow the [Compose checks](docs/production-quality.md#local-compose-deployment) before opening http://127.0.0.1:8081. The configuration has passed static checks. Container execution still needs verification.
 
 ### Use a real (free) LLM
 
@@ -106,4 +108,4 @@ Architecture diagrams (context, state machine, HITL sequence, memory, data model
 
 ## API at a glance
 
-`GET/POST /api/runs` · `GET /api/runs/{id}/history` · `GET /api/runs/{id}` · `GET /api/runs/{id}/events` (SSE) · `POST /api/runs/{id}/review` · `POST /api/diagram/parse` · `POST /api/simulate` · `POST /api/simulate/preview` · `GET /api/simulate/scenarios` · `GET/POST /api/simulate/suite` · `GET /api/simulations` · `GET /api/simulations/{id}` · `POST /api/adversary` · `GET /api/runs/{id}/export/sysml` · `GET /api/runs/{id}/export/trace` · `GET/POST/DELETE /api/memory` · `GET /api/health`. Interactive docs at `/docs`.
+`GET/POST /api/runs` · `GET /api/runs/{id}/history` · `GET /api/runs/{id}` · `GET /api/runs/{id}/events` (SSE) · `POST /api/runs/{id}/review` · `POST /api/diagram/parse` · `POST /api/simulate` · `POST /api/simulate/preview` · `GET /api/simulate/scenarios` · `GET/POST /api/simulate/suite` · `GET /api/simulations` · `GET /api/simulations/{id}` · `POST /api/adversary` · `GET /api/runs/{id}/export/sysml` · `GET /api/runs/{id}/export/trace` · `GET/POST/DELETE /api/memory` · `GET /api/health` · `GET /api/ready`. Interactive docs at `/docs`.

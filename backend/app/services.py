@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-import threading
 import time
 import uuid
 
@@ -17,13 +16,14 @@ from app.domain.revisions import assign_identities, changes
 from app.engineering import EngineeringStore, RunConflict
 from app.graph.bus import EventBus
 from app.memory.long_term import MemoryStore
-
-
-log = logging.getLogger(__name__)
+from app.observability import event
+from app.workers import Workers, admitted, spawn
 
 
 class RunService:
-    def __init__(self, graph, bus: EventBus, history: EngineeringStore, memory: MemoryStore, settings: Settings):
+    def __init__(self, graph, bus: EventBus, history: EngineeringStore, memory: MemoryStore, settings: Settings,
+                 workers: Workers | None = None):
+        self.workers = workers or Workers()
         self.settings = settings
         self.graph, self.bus, self.history, self.memory = graph, bus, history, memory
         self.runs: dict[str, dict] = {}  # local worker progress only
@@ -31,6 +31,7 @@ class RunService:
     def _cfg(self, run_id: str) -> dict:
         return {"configurable": {"thread_id": run_id}, "recursion_limit": self.settings.max_graph_steps + 3}
 
+    @admitted
     def start(self, source: str, title: str = "Untitled", policy: str | None = None) -> str:
         if (not isinstance(source, str) or not 5 <= len(source.strip()) <= 20000 or
                 not isinstance(title, str) or len(title) > 256 or policy not in ("conditional", "always", None)):
@@ -43,6 +44,7 @@ class RunService:
                 "validation_checks": [], "evidence_ids": {}, "trace": [], "memories": [], "verification": None, "adversary": [],
                 "gate_reasons": [], "blockers": [], "auto": False, "policy": policy, "pending_review": None}
         owner = self.history.start(run_id, title, source, snap)
+        event("workflow.started", run_id=run_id)
         self.bus.emit(run_id, "run_started", "system", f"Run {run_id} started")
         init = {"run_id": run_id, "title": title, "source": source, "step": 0, "next_node": "parse",
                 "model_attempts_limit": self.settings.llm_max_attempts, "steps_limit": self.settings.max_graph_steps,
@@ -50,6 +52,7 @@ class RunService:
         self._launch(snap, init, owner=owner)
         return run_id
 
+    @admitted
     def review(self, run_id: str, decision: dict) -> None:
         d = ReviewDecision.model_validate(decision)
         guard(d.model_dump(mode="json"))
@@ -72,6 +75,7 @@ class RunService:
         request = d.model_dump(mode="json")
         owner = uuid.uuid4().hex
         review_id = self.history.claim(run_id, request, owner=owner)
+        event("review.claimed", run_id=run_id, review_id=review_id, revision=d.revision, decision=d.decision)
         self._launch(snap, Command(resume=review_id), review_id, d, owner=owner)
 
     def recovery_blocker(self, snap: dict) -> str | None:
@@ -85,6 +89,7 @@ class RunService:
             return "The recovery limit for this run has been reached."
         return None
 
+    @admitted
     def recover(self, run_id: str):
         snap = self.snapshot(run_id)
         if blocker := self.recovery_blocker(snap):
@@ -96,6 +101,7 @@ class RunService:
         if not claim:
             raise RunConflict("Already claimed or recovery limit reached.")
         owner, (review_id, decision) = claim
+        event("workflow.recovering", run_id=run_id, review_id=review_id)
         self._launch(snap, None, review_id, decision, owner=owner, recovering=True)
 
     def _launch(self, snap, payload, review_id=None, decision=None, *, owner, recovering=False):
@@ -103,7 +109,7 @@ class RunService:
         self.runs[rid] = {"status": "running"}
         args = (snap, payload, review_id, decision, owner, recovering)
         try:
-            threading.Thread(target=self._drive, args=args, daemon=True).start()
+            spawn(self._drive, *args)
         except Exception:
             self._fail(snap, review_id, Failure("graph"))
             raise
@@ -111,18 +117,19 @@ class RunService:
     def _fail(self, snap, review_id, failure):
         rid = snap["id"]
         failed = {**snap, "status": "failed", "pending_review": None, "error": failure.info()}
-        log.error("run=%s category=%s", rid, failure.category)
+        event("workflow.failed", logging.ERROR, run_id=rid, category=failure.category)
         try:
             self.history.finish(rid, failed, review_id)
         except Exception:
-            log.error("run=%s category=persistence publication_failed=true", rid)
+            event("storage.error", logging.ERROR, run_id=rid, phase="publication")
         self.bus.emit(rid, "run_failed", "system", str(failure))
         self.runs[rid]["status"] = "failed"
 
     def _checkpoint(self, rid):
         try:
             state = self.graph.get_state(self._cfg(rid))
-        except Exception:
+        except Exception as exc:
+            event("storage.error", logging.ERROR, run_id=rid, phase="checkpoint", category=type(exc).__name__)
             raise Failure("checkpoint", True) from None
         v = state.values
         if not v or v.get("run_id") != rid or not v.get("next_node"):
@@ -130,7 +137,8 @@ class RunService:
         check_state(v, v["next_node"])
         try:
             self.history.verify_checkpoint(rid, v)
-        except sqlite3.Error:
+        except sqlite3.Error as exc:
+            event("storage.error", logging.ERROR, run_id=rid, phase="verify", category=type(exc).__name__)
             raise Failure("persistence") from None
         # SqliteSaver can persist a task's writes before the following checkpoint.
         # LangGraph folds those writes into values while next is still empty.
@@ -193,18 +201,21 @@ class RunService:
                 try:
                     self.history.suspend(rid, failure.info())
                 except Exception:
-                    log.error("run=%s category=persistence suspend_failed=true", rid)
+                    event("storage.error", logging.ERROR, run_id=rid, phase="suspend")
+                event("workflow.interrupted", logging.WARNING, run_id=rid, category=failure.category)
                 self.bus.emit(rid, "interrupted", "system", str(failure))
                 self.runs[rid]["status"] = "interrupted"
             else:
                 self._fail(snap, review_id, failure)
             return
 
+        event("workflow.published", run_id=rid, revision=result["revision"], status=status)
         # Optional retrieval memory is a projection of the durable review, never its authority.
         if decision and (decision.decision != "approve" or status == "completed"):
             try:
                 self._remember(result, decision)
             except Exception as exc:
+                event("memory.failed", logging.WARNING, run_id=rid, category=type(exc).__name__)
                 self.bus.emit(rid, "memory_error", "memory", f"Review saved. Memory update failed ({type(exc).__name__}).")
         if pending:
             self.bus.emit(rid, "interrupt", "human", "Waiting for your review", **pending[0])

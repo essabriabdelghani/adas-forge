@@ -11,6 +11,7 @@ from concurrent.futures import Future
 from pydantic import ValidationError
 
 from app.datasets import DatasetError
+from app.workers import spawn
 
 MESSAGES = {
     "invalid_input": "Invalid workflow input or potentially sensitive content.",
@@ -79,18 +80,17 @@ def bounded(fn, seconds: float):
     if not _slots.acquire(blocking=False):
         raise Failure("timeout")
     future = Future()
-    context = contextvars.copy_context()
 
     def invoke():
         try:
-            future.set_result(context.run(fn))
+            future.set_result(fn())
         except Exception as exc:
             future.set_exception(exc)
         finally:
             _slots.release()
 
     try:
-        threading.Thread(target=invoke, daemon=True).start()
+        spawn(invoke)
     except Exception:
         _slots.release()
         raise
