@@ -1,7 +1,9 @@
 flowchart LR
-  subgraph Local["Local: docker compose"]
-    LF["frontend (nginx)"] --> LB["backend (FastAPI)"]
-    LB --> LD[("volume: data/")]
+  subgraph Local["Local Compose configuration"]
+    LF["nginx on 127.0.0.1 port 8081"] -->|API and SSE| LB["FastAPI on 127.0.0.1 port 8000"]
+    LP["GET /api/ready"] --> LB
+    LP -. healthy before startup .-> LF
+    LB --> LD[("adasforge-data mounted at /data")]
   end
   subgraph Free["Zero-cost cloud (target)"]
     VF["Vercel / Cloudflare Pages"] --> HB["Hugging Face Spaces / Render"]

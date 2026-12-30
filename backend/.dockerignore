@@ -1,0 +1,13 @@
+**
+!requirements.txt
+!constraints-docker.txt
+!app/
+!app/**
+!knowledge/
+!knowledge/**
+**/__pycache__
+**/*.pyc
+**/.env*
+**/*.db*
+**/*.onnx
+**/*.mp4

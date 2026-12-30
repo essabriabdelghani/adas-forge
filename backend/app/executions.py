@@ -46,9 +46,8 @@ def state_key(state):
 class ExecutionLog:
     """Mixed into EngineeringStore so every operation uses the same database and connection policy."""
 
-    def init_log(self, db):
+    def init_log(self):
         self._local = threading.local()
-        db.executescript(SCHEMA)
 
     def acquire(self, db, rid, owner=None):
         owner = owner or uuid.uuid4().hex

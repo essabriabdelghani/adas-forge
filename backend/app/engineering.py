@@ -8,10 +8,11 @@ import uuid
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from app.executions import ExecutionLog
+from app.executions import ExecutionLog, SCHEMA as EXECUTION_SCHEMA
 from app.vision.history import VideoHistory, SCHEMA as VIDEO_SCHEMA
 from app.domain.revisions import changes
 from app.domain.simulation import SimResult
+from app.observability import event
 
 
 class RunNotFound(KeyError):
@@ -31,7 +32,10 @@ class EngineeringStore(ExecutionLog, VideoHistory):
         self.path = path
         path.parent.mkdir(parents=True, exist_ok=True)
         with self._connection() as db:
+            # executescript commits an existing transaction. Begin inside the single
+            # script and let _connection commit only after compatibility checks.
             db.executescript("""
+                BEGIN IMMEDIATE;
                 CREATE TABLE IF NOT EXISTS runs(
                     id TEXT PRIMARY KEY, title TEXT NOT NULL, source TEXT NOT NULL, created_at REAL NOT NULL,
                     status TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0, snapshot TEXT NOT NULL);
@@ -55,9 +59,28 @@ class EngineeringStore(ExecutionLog, VideoHistory):
                     id TEXT PRIMARY KEY, executed_at REAL NOT NULL, scenario_id TEXT NOT NULL,
                     simulator TEXT NOT NULL, outcome TEXT NOT NULL, payload TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS simulations_by_time ON simulations(executed_at DESC);
-            """)
-            self.init_log(db)
-            db.executescript(VIDEO_SCHEMA)
+            """ + EXECUTION_SCHEMA + VIDEO_SCHEMA)
+            self.init_log()
+            self.check_schema(db)
+
+    @staticmethod
+    def check_schema(db):
+        """Also check existing tables, which CREATE IF NOT EXISTS leaves alone."""
+        required = {
+            "runs": "id title source created_at status revision snapshot",
+            "revisions": "run_id revision created_at origin provenance requirements",
+            "evidence": "id run_id revision created_at stage payload",
+            "reviews": "id run_id revision created_at reviewer decision request outcome resulting_revision "
+                       "finished_at reviewed_evidence final_evidence",
+            "simulations": "id executed_at scenario_id simulator outcome payload",
+            "workers": "run_id owner expires recoveries",
+            "executions": "id run_id step node agent attempt revision started_at finished_at duration_ms status "
+                          "input_valid output_valid validation next_node input_key data_refs output error",
+            "video_executions": "id run_id revision filename created_at updated_at status payload",
+            "run_status": "id title created_at revision status recoveries",
+        }
+        for table, columns in required.items():
+            db.execute(f"SELECT {','.join(columns.split())} FROM {table} LIMIT 0")
 
     def save_simulations(self, results: list[SimResult]) -> list[dict]:
         """Keep execution metadata out of deterministic solver and approval comparisons."""
@@ -66,7 +89,7 @@ class EngineeringStore(ExecutionLog, VideoHistory):
             for result in results:
                 sid, timestamp = uuid.uuid4().hex, time.time()
                 payload = result.model_dump(mode="json")
-                db.execute("INSERT INTO simulations VALUES(?,?,?,?,?,?)",
+                db.execute("INSERT INTO simulations(id,executed_at,scenario_id,simulator,outcome,payload) VALUES(?,?,?,?,?,?)",
                            (sid, timestamp, result.scenario.id, result.simulator, result.outcome, _json(payload)))
                 saved.append({**payload, "simulation_id": sid, "executed_at": timestamp})
         return saved
@@ -121,7 +144,7 @@ class EngineeringStore(ExecutionLog, VideoHistory):
 
     def revision(self, rid: str, revision: int, origin: str, provenance: dict, requirements: list[dict]):
         with self.evidence_connection() as db:
-            db.execute("INSERT INTO revisions VALUES(?,?,?,?,?,?)",
+            db.execute("INSERT INTO revisions(run_id,revision,created_at,origin,provenance,requirements) VALUES(?,?,?,?,?,?)",
                        (rid, revision, time.time(), origin, _json(provenance), _json(requirements)))
 
     def record(self, rid: str, revision: int, stage: str, payload: dict):
@@ -133,7 +156,10 @@ class EngineeringStore(ExecutionLog, VideoHistory):
     def claim(self, rid: str, decision: dict, *, owner: str | None = None) -> int:
         """Exactly one reviewer can resume a given pending revision, even across workers."""
         with self._connection() as db:
-            changed = db.execute("UPDATE runs SET status='running' WHERE id=? AND status='waiting_review' AND revision=?",
+            changed = db.execute("""UPDATE runs SET status='running'
+                                    WHERE id=? AND status='waiting_review' AND revision=?
+                                    AND NOT EXISTS (SELECT 1 FROM reviews
+                                                    WHERE run_id=runs.id AND outcome='pending')""",
                                  (rid, decision["revision"]))
             if changed.rowcount != 1:
                 raise RunConflict("The review is no longer current. Reload the run.")
@@ -203,6 +229,8 @@ class EngineeringStore(ExecutionLog, VideoHistory):
                 self.lifecycle(db, rid, "failed", snapshot.get("error"))
             elif recovered:
                 self.lifecycle(db, rid, "recovered")
+        if review_id is not None:
+            event("review.published", run_id=rid, review_id=review_id, revision=row["revision"], status=outcome)
 
     def history(self, rid: str) -> dict:
         with self._connection() as db:

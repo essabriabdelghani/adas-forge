@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import copy
 import csv
+import logging
+import sqlite3
 import re
 import threading
 import time
@@ -10,6 +12,8 @@ import uuid
 from pathlib import Path
 
 from app.config import Settings
+from app.observability import event
+from app.workers import Workers, admitted, spawn
 from app.datasets import DatasetError
 from app.engineering import EngineeringStore, RunConflict
 from app.vision.analyzer import analyze_video, video_digest
@@ -26,7 +30,9 @@ class VideoNotFound(KeyError):
 
 
 class VideoService:
-    def __init__(self, settings: Settings, detector: Detector | None = None, history=None):
+    def __init__(self, settings: Settings, detector: Detector | None = None, history=None,
+                 workers: Workers | None = None):
+        self.workers = workers or Workers()
         self.s, self._injected, self._lock = settings, detector, threading.Lock()
         self._detectors: dict[str, Detector] = {}
         self.root = Path(settings.data_dir) / "videos"
@@ -114,6 +120,7 @@ class VideoService:
             raise RunConflict("Processed video no longer matches saved evidence.")
         return path
 
+    @admitted
     def start(self, vid: str, filename: str, params: VideoParams, dataset=None):
         context = revision_context(self.history, params, dataset)
         name = resolve(params.detector, params.quality)
@@ -125,7 +132,15 @@ class VideoService:
             raise RunConflict("Both video workers are busy. Retry when a job finishes.")
         try:
             self.history.queue_video(job)
-            threading.Thread(target=self._run, args=(job,), daemon=True).start()
+            event("video.queued", video_id=vid)
+            try:
+                spawn(self._run, job)
+            except RuntimeError:
+                job.status, job.finished_at = "failed", time.time()
+                job.error = "Video worker could not start."
+                event("video.failed", logging.ERROR, video_id=vid, phase="startup")
+                self.history.publish_video(job)
+                raise
         except Exception:
             self._slots.release()
             raise
@@ -137,6 +152,7 @@ class VideoService:
         job.status, job.finished_at, job.error = "interrupted", time.time(), "Analysis stopped by user."
         if not self.history.publish_video(job):
             raise RunConflict("Analysis already finished.")
+        event("video.interrupted", video_id=vid)
 
     def _run(self, job):
         last_write = 0.0
@@ -157,6 +173,7 @@ class VideoService:
         try:
             job.status, job.started_at = "running", time.time()
             progress(0.0)
+            event("video.started", video_id=job.id)
             path = self._source(job.id, job.dataset)
             job.video_sha256 = video_digest(path)
             if job.dataset:
@@ -170,6 +187,7 @@ class VideoService:
             result = analyze_video(path, det, job.params, self.s.video_max_seconds, lambda v: progress(.75 * v), job.id,
                                    job.filename, dataset=job.dataset, digest=job.video_sha256)
             phase = "render"
+            event("video.rendering", video_id=job.id, frames=len(result.frames))
             last_write = 0
             progress(.75)
             folder.mkdir(parents=True, exist_ok=True)
@@ -189,7 +207,10 @@ class VideoService:
             partial.rename(output)
             renamed = True
             published = self.history.publish_video(result)
+            event("video.published" if published else "video.superseded", video_id=job.id,
+                  frames=len(result.frames))
         except InterruptedError:
+            event("video.superseded", video_id=job.id, phase=phase)
             return
         except Exception as exc:
             job.status, job.finished_at = "failed", time.time()
@@ -200,7 +221,14 @@ class VideoService:
             if phase in ("analysis", "render") and type(exc) is ValueError:
                 job.error = f"{phase.capitalize()} failed. {exc}"
             job.processing["failure"] = {"phase": phase, "type": type(exc).__name__}
-            self.history.publish_video(job)
+            event("video.failed", logging.ERROR, video_id=job.id, phase=phase, category=type(exc).__name__,
+                  sqlite_code=getattr(exc, "sqlite_errorcode", None))
+            try:
+                self.history.publish_video(job)
+            except sqlite3.Error as error:
+                # A lost heartbeat will expose the interruption when the store recovers.
+                event("storage.error", logging.ERROR, video_id=job.id, phase="publication",
+                      sqlite_code=getattr(error, "sqlite_errorcode", None))
         finally:
             self._slots.release()
             if rendering and not published:

@@ -34,8 +34,11 @@ def validate_upload(path: Path, seconds: int) -> None:
     if not valid:
         raise ValueError("Video container does not match the file extension.")
     # The worker enforces the configured duration on the presentation clock, including VFR.
-    with closing(samples(path, seconds, 1, {})) as stream:
-        next(stream)
+    try:
+        with closing(samples(path, seconds, 1, {})) as stream:
+            next(stream)
+    except (cv2.error, OverflowError, StopIteration):
+        raise ValueError("Video has no readable initial frame.") from None
 
 
 def annotate(image, row: VideoFrame, result: VideoResult, request: dict | None):

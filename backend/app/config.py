@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     embedding_model: str = "gemini/text-embedding-004"
 
     # --- Stockage ---
+    shutdown_grace_s: float = Field(30, ge=0, le=600)
     data_dir: str = "data"
     checkpoint_backend: Literal["sqlite", "memory"] = "sqlite"  # sqlite | memory  (mémoire court terme)
 

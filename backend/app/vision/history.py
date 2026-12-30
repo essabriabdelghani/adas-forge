@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS video_executions (
 );
 CREATE INDEX IF NOT EXISTS video_run ON video_executions(run_id,revision,created_at);
 """
+INSERT_VIDEO = """INSERT INTO video_executions
+    (id,run_id,revision,filename,created_at,updated_at,status,payload) VALUES (?,?,?,?,?,?,?,?)"""
 SUMMARY = """SELECT id,run_id,revision,filename,created_at,updated_at,
     CASE WHEN status IN ('queued','running') AND updated_at < ? THEN 'interrupted'
     ELSE status END AS status FROM video_executions"""
@@ -25,13 +27,13 @@ class VideoHistory:
         if any(r.status != "done" for r in results):
             raise ValueError("Only completed analyses can be imported.")
         with self._connection() as db:
-            db.executemany("INSERT INTO video_executions VALUES (?,?,?,?,?,?,?,?)",
+            db.executemany(INSERT_VIDEO,
                            [(r.id, r.params.run_id, r.params.revision, r.filename, r.created_at,
                              time.time(), r.status, r.model_dump_json()) for r in results])
 
     def queue_video(self, job: VideoResult):
         with self._connection() as db:
-            db.execute("INSERT INTO video_executions VALUES (?,?,?,?,?,?,?,?)",
+            db.execute(INSERT_VIDEO,
                        (job.id, job.params.run_id, job.params.revision, job.filename, job.created_at,
                         time.time(), "queued", job.model_dump_json()))
 
