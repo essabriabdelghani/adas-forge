@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { draftKey, readDraft } from '../lib/reviewDraft'
 import { ASIL_COLOR } from '../lib/agents'
 import type { VideoSelection, Asil, Decision, Issue, ReqVerdict, Requirement, SystemModel, WorstCase } from '../types'
@@ -32,6 +33,7 @@ export function ReviewWorkspace({ runId, gateId, revision, blockers, model, requ
   const [citation, setCitation] = useState<VideoSelection | undefined>(saved?.citation)
   const [editing, setEditing] = useState(saved?.editing ?? false)
   const [token, setToken] = useState('')
+  const firstText = useRef<HTMLTextAreaElement>(null)
   const [draft, setDraft] = useState<Requirement[]>(saved?.draft ?? requirements)
   const [reviewer, setReviewer] = useState('')
   const [feedback, setFeedback] = useState(saved?.feedback ?? '')
@@ -122,7 +124,7 @@ export function ReviewWorkspace({ runId, gateId, revision, blockers, model, requ
           {editing ? <div className="flex flex-wrap gap-2">
             <button className="btn-quiet !py-1.5" disabled={submitting} onClick={addReq}><Icon name="plus" /> Add a requirement</button>
             <button className="btn-quiet !py-1.5" disabled={submitting} onClick={() => { setDraft(requirements); setCitation(undefined); setEditing(false) }}>Cancel edits</button>
-          </div> : <button className="btn-primary" disabled={submitting} onClick={() => setEditing(true)}>Improve manually</button>}
+          </div> : <button className="btn-primary" disabled={submitting} onClick={() => { flushSync(() => setEditing(true)); firstText.current?.focus() }}>Improve manually</button>}
         </div>
         {editing && <p className="rounded-lg bg-code-soft p-3 text-sm">Edit the cards below. Enter your name and save improvements in Your decision to run the checks again.</p>}
         <fieldset className="min-w-0" disabled={!editing || submitting}>
@@ -148,7 +150,7 @@ export function ReviewWorkspace({ runId, gateId, revision, blockers, model, requ
                       {editing && <button className="rounded-md p-1 text-graphite hover:bg-failsoft hover:text-fail" disabled={!!r.uid && (r.uid === citation?.requirement_uid || r.uid === evidence.link?.uid)} aria-label={`Remove ${r.id}`} onClick={() => setDraft((d) => d.filter((x) => keyOf(x) !== keyOf(r)))}><Icon name="x" /></button>}
                     </span>
                   </div>
-                  {editing ? <textarea autoFocus={r === draft[0]} aria-label={`${r.id} text`} value={r.text} rows={2} className="w-full text-[15px] leading-snug" onChange={(e) => patch(keyOf(r), { text: e.target.value })} />
+                  {editing ? <textarea ref={r === draft[0] ? firstText : undefined} aria-label={`${r.id} text`} value={r.text} rows={2} className="w-full text-[15px] leading-snug" onChange={(e) => patch(keyOf(r), { text: e.target.value })} />
                     : <p className="whitespace-pre-wrap text-[15px]">{r.text}</p>}
                   {editing && <label className="block text-sm">Rationale
                     <textarea aria-label={`${r.id} rationale`} className="mt-1 w-full" value={r.rationale}
@@ -227,7 +229,7 @@ export function ReviewWorkspace({ runId, gateId, revision, blockers, model, requ
             </label>
             <label className="flex items-start gap-2 rounded-lg border border-rule/80 bg-white p-2.5 text-sm">
               <input type="checkbox" checked={asRule} onChange={(e) => setAsRule(e.target.checked)} className="mt-0.5 h-4 w-4" />
-              <span><span className="flex items-center gap-1 font-semibold"><Icon name="brain" className="h-3.5 w-3.5 text-mem" />Remember as a rule</span><span className="text-xs text-graphite">Relevant future drafts may recall this rule.</span></span>
+              <span className="font-semibold"><Icon name="brain" className="mr-1 inline h-3.5 w-3.5 align-[-2px] text-mem" />Remember as a rule<span className="block text-xs font-normal text-graphite">Relevant future drafts may recall this rule.</span></span>
             </label>
             <div className="space-y-2 border-t border-rule pt-4">
               {error && <p role="alert" className="text-sm text-fail">{error}</p>}

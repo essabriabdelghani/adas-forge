@@ -38,8 +38,8 @@ export function Stat({ label, value, tone = 'ink', hint, icon }: { label: React.
 /** Animates the leading integer of a value ("12", "4/6", "83%") from 0; anything else is shown as is. */
 function CountUp({ value }: { value: React.ReactNode }) {
   const str = typeof value === 'number' || typeof value === 'string' ? String(value) : null
-  const m = str?.match(/^(\d+)(.*)$/s)
-  const target = m ? Number(m[1]) : 0
+  const m = str?.match(/^\d+/)
+  const target = m ? Number(m[0]) : 0
   const [n, setN] = useState(target)
   useEffect(() => {
     if (!m || target === 0 || window.matchMedia('(prefers-reduced-motion: reduce)').matches) { setN(target); return }
@@ -49,5 +49,5 @@ function CountUp({ value }: { value: React.ReactNode }) {
     return () => cancelAnimationFrame(raf)
   }, [target, !!m]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!m) return <>{value}</>
-  return <>{n}{m[2]}</>
+  return <>{n}{str?.slice(m[0].length)}</>
 }

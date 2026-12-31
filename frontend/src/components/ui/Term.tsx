@@ -1,3 +1,5 @@
+import { useId } from 'react'
+
 /** Glossary: every acronym a visitor may not know gets a one-line, plain-language explanation on hover or focus. */
 export const GLOSSARY = {
   ADAS: { name: 'Advanced Driver Assistance Systems', text: 'Functions that help the driver: emergency braking, lane keeping, adaptive cruise…' },
@@ -15,13 +17,13 @@ export const GLOSSARY = {
 export type TermKey = keyof typeof GLOSSARY
 
 export function Term({ k, children, dark = false }: { k: TermKey; children?: React.ReactNode; dark?: boolean }) {
-  const g = GLOSSARY[k]
+  const g = GLOSSARY[k], id = useId()
   return (
     <span className="group/term relative inline-block">
-      <span tabIndex={0} className={`cursor-help border-b border-dotted ${dark ? 'border-white/50' : 'border-graphite/70'} focus:outline-none`} aria-describedby={undefined}>
+      <button type="button" className={`cursor-help border-b border-dotted ${dark ? 'border-white/50' : 'border-graphite/70'} focus:outline-none`} aria-describedby={id}>
         {children ?? k}
-      </span>
-      <span role="tooltip" className="pointer-events-none invisible absolute bottom-full left-1/2 z-50 mb-2 w-64 -translate-x-1/2 rounded-lg bg-ink px-3 py-2 text-left text-xs font-normal normal-case leading-snug tracking-normal text-white opacity-0 shadow-lift transition group-focus-within/term:visible group-focus-within/term:opacity-100 group-hover/term:visible group-hover/term:opacity-100">
+      </button>
+      <span role="tooltip" id={id} className="pointer-events-none invisible absolute bottom-full left-1/2 z-50 mb-2 w-64 -translate-x-1/2 rounded-lg bg-ink px-3 py-2 text-left text-xs font-normal normal-case leading-snug tracking-normal text-white opacity-0 shadow-lift transition group-focus-within/term:visible group-focus-within/term:opacity-100 group-hover/term:visible group-hover/term:opacity-100">
         <span className="block font-semibold text-radar">{g.name}</span>
         {g.text}
       </span>

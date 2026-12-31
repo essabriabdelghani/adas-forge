@@ -189,7 +189,7 @@ export function SimulationPanel({ scenario, setScenario, verified }:
                 <label key={key} className="block text-xs">
                   <span className="flex justify-between gap-1"><span className="font-medium">{label}</span>
                     <span translate="no" className="readout font-semibold text-trace">{sc[key]} {unit}</span></span>
-                  <input type="range" min={min} max={max} value={sc[key]} step={step} className="mt-1 w-full" onChange={e => {
+                  <input type="range" aria-label={label} aria-valuetext={`${sc[key]} ${unit}`} min={min} max={max} value={sc[key]} step={step} className="mt-1 w-full" onChange={e => {
                     const value = Number(e.target.value)
                     patch(key === 'warning_lead_s' && value > 0 && sc.partial_lead_s > value
                       ? {warning_lead_s:value,partial_lead_s:value} : {[key]:value})
