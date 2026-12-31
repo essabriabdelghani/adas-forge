@@ -41,7 +41,9 @@ export function ReviewWorkspace({ runId, gateId, revision, blockers, model, requ
   const [storageError, setStorageError] = useState(false)
   useEffect(() => {
     try {
-      if (editing || feedback || asRule) sessionStorage.setItem(key, JSON.stringify({ draft, editing, feedback, asRule, citation }))
+      // False positive of S8475. The draft keeps the reviewer's own text across a reload, in this tab only.
+      // readDraft checks its shape, and the page shows it as plain text, never as HTML.
+      if (editing || feedback || asRule) sessionStorage.setItem(key, JSON.stringify({ draft, editing, feedback, asRule, citation })) // NOSONAR
       else sessionStorage.removeItem(key)
       setStorageError(false)
     } catch { setStorageError(true) }
