@@ -102,4 +102,20 @@ The sections above describe the original P0.6 run. Later corrections separate br
 | Chrome review with clips 00208 and 00171 | Passed. Clip 00171 kept its 2.045 m modeled gap |
 | Static deployment checks | Passed |
 
+### Video with AEB applied
+
+This table covers the later addition that rebuilds a collision clip with modeled braking.
+
+| Check on the Windows host | Result |
+|---|---|
+| Full backend, four parallel processes | **573 passed**, zero failures or skips. 124 cases are new |
+| All 20 local collision clips at their annotated event, 50 km/h, TTC 1.8 s | The model avoids contact in all 20. No output shows an image at or after the event |
+| Closing speed used | Tracked vehicle in 5 clips, stationary obstacle assumed in 15 |
+| Camera replay on its own | Requested braking before the event in 3 of the 20 clips |
+| Strongest camera jolt within 0.8 s of the event | 14 of 20 clips, and 15 of 20 among the three suggestions |
+| Jolt accepted without asking | 6 of 20 collision clips, all near the event, and 2 of 10 normal clips. The reviewer must therefore state that the clip shows a collision |
+| Chrome with clips 00208 and 00171 | Passed. Clip 00208 used its jolt at 19.80 s. Clip 00171 asked and used the first suggestion. Playback, download digest and unchanged analysis were checked |
+
+The jolt thresholds were chosen on these same 30 clips, so the counts describe the sample and do not predict accuracy elsewhere. Avoidance in all 20 follows from the model inputs. It says nothing about how a real sensor or vehicle would have performed.
+
 The Docker engine was not running on this host. The compose job in GitHub Actions builds and restarts the containers.

@@ -17,6 +17,7 @@ async function main() {
   const button = name => page.getByRole('button', { name })
   const nav = name => page.getByRole('navigation', { name: 'Workflow' }).getByRole('button', { name }).click()
   const label = name => page.getByLabel(name)
+  const player = 'video[aria-label$=" video"]' // the evidence player, not the AEB comparison above it
   const identify = async () => {
     await label('Reviewer name').fill('Disposable reviewer')
     await label('Reviewer access token').fill(process.env.TEST_REVIEW_TOKEN)
@@ -24,8 +25,40 @@ async function main() {
   async function play(mode) {
     const video = page.locator('video[aria-label="' + mode + ' video"]')
     await video.evaluate(v => { v.muted = true; return v.play() })
-    await page.waitForFunction(() => document.querySelector('video').currentTime > .25)
+    await page.waitForFunction(s => document.querySelector(s).currentTime > .25, player)
     await video.evaluate(v => v.pause())
+  }
+  async function checkAebVideo(id, evidence) {
+    const api = url + '/api/video/' + id
+    const state = async () => (await page.request.get(api + '/aeb')).json()
+    const outcome = page.getByText(/Collision avoided in the model/)
+    // The checkbox starts this job. A clear jolt is used directly, otherwise the page suggests moments.
+    const asked = page.getByText(/No single impact stands out/)
+    await outcome.or(asked).waitFor({ timeout: 120000 })
+    const suggested = await asked.isVisible()
+    if (suggested) {
+      const { candidates } = await state()
+      await button(candidates[0].toFixed(2) + ' s').click()
+      await page.waitForFunction(t => Math.abs(document.querySelector('video').currentTime - t) < .05, candidates[0])
+      await button('Build the video with AEB').click()
+      await outcome.waitFor({ timeout: 120000 })
+    }
+    const { status, result } = await state()
+    assert.equal(status, 'done')
+    assert.equal(result.contact_source, suggested ? 'reviewer' : 'camera_jolt')
+    assert(!result.collided && result.remaining_gap_m > 0 && result.last_source_s < result.contact_s)
+    await button(/Play both from/).click()
+    await page.waitForFunction(from => ['Original for comparison', 'Video with AEB applied'].every(name =>
+      document.querySelector('video[aria-label="' + name + '"]').currentTime > from + .25), Math.max(0, result.contact_s - 4))
+    if (process.env.SCREENSHOT_DIR) await page.screenshot({ path: process.env.SCREENSHOT_DIR + '/' + id + '.png', fullPage: true })
+    await page.locator('video').evaluateAll(all => all.forEach(v => v.pause()))
+    const waiting = page.waitForEvent('download')
+    await page.getByRole('link', { name: 'Download the AEB video' }).click()
+    const bytes = readFileSync(await (await waiting).path())
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), result.output.sha256)
+    assert(evidence.equals(await (await page.request.get(api + '/evidence')).body())) // the analysis stays frozen
+    console.log('AEB video verified', { suggested, contact: result.contact_s, basis: result.closing_basis,
+      outcome: result.outcome, left: result.remaining_gap_m, camera: result.camera_request_s })
   }
   try {
     await page.goto(url)
@@ -110,6 +143,7 @@ async function main() {
       await page.route(/\/api\/video\/[a-f0-9]{32}$/, route => route.abort(), { times: 1 })
       await file.setInputFiles(clip)
       await label(/Camera field of view/).fill('120')
+      await label(/This video shows a collision/).check()
       const uploaded = page.waitForResponse(r => r.url() === url + '/api/video' && r.request().method() === 'POST')
       await button(/Analyse the video/).click()
       const { video_id } = await (await uploaded).json()
@@ -148,6 +182,7 @@ async function main() {
         const c = document.querySelector('video + canvas')
         return c && c.width && c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some(x => x)
       })
+      await checkAebVideo(video_id, raw)
       const event = result.events.find(e => e.simulation && e.requirements.length)
       if (event) {
         eligible = { event, result }
@@ -170,7 +205,7 @@ async function main() {
     const selection = { video_id: result.id, event_id: event.id, requirement_uid: link.uid, requirement_version: link.version }
     await page.locator('summary').filter({ hasText: event.id }).first().click()
     await button(new RegExp('Seek to frame ' + event.anchor_frame)).click()
-    await page.waitForFunction(t => Math.abs(document.querySelector('video').currentTime - t) < .02, event.anchor_s)
+    await page.waitForFunction(([s, t]) => Math.abs(document.querySelector(s).currentTime - t) < .02, [player, event.anchor_s])
     await button('Review event ' + event.id).click()
     await label('Associated requirement').selectOption(link.uid)
     await identify()

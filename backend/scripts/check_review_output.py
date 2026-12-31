@@ -73,7 +73,7 @@ def main():
             env = dict(os.environ, TEST_REVIEW_TOKEN=token)
             env.setdefault("NODE_PATH", str(ROOT / ".pytest_cache/p041-playwright/node_modules"))
             subprocess.run(["node", str(frontend / "scripts/review-output.cjs"), url, rid, *map(str, clips)],
-                           env=env, cwd=tmp, check=True, timeout=360)
+                           env=env, cwd=tmp, check=True, timeout=600)
             history = container.runs.history.history(rid)
             reviews = [r for rev in history["revisions"] for r in rev["reviews"]]
             expected = ["edited", "rejected", "changes_requested", "edited", "approved"] if clips else [

@@ -163,6 +163,10 @@ class RoadEvent(BaseModel):
     simulation_note: str
 
 
+class VideoNotFound(KeyError):
+    pass
+
+
 class VideoResult(BaseModel):
     id: str
     status: Literal["queued", "running", "done", "failed", "interrupted"] = "queued"

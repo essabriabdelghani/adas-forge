@@ -380,6 +380,32 @@ def processed_video(video_id: str, download: bool = False):
                         filename=f"adas-replay-{video_id}.mp4" if download else None)
 
 
+class AebVideoIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    contact_s: float | None = Field(None, ge=0, le=3600)  # None: dataset annotation, then a clear camera jolt
+
+
+@router.post("/video/{video_id}/aeb", status_code=202)
+def build_aeb_video(video_id: str, body: AebVideoIn):
+    try:
+        c().videos.aeb.start(video_id, body.contact_s)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return c().videos.aeb.get(video_id)
+
+
+@router.get("/video/{video_id}/aeb")
+def aeb_video(video_id: str):
+    return c().videos.aeb.get(video_id)
+
+
+@router.get("/video/{video_id}/aeb/file")
+def aeb_video_file(video_id: str, download: bool = False):
+    path = c().videos.aeb.path(video_id)
+    return FileResponse(path, media_type="video/mp4",
+                        filename=f"aeb-applied-{video_id}.mp4" if download else None)
+
+
 @router.get("/detectors")
 def detectors():
     """Modèles disponibles + résultats du dernier banc d'essai (scripts/benchmark_detectors.py)."""

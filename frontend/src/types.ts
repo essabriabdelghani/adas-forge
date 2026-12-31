@@ -151,6 +151,19 @@ export interface VideoResult {
   fps: number; duration_s: number; width: number; height: number; params: VideoParams; frames: VideoFrame[]; summary: VideoSummary | null
 }
 
+export interface AebVideoResult {
+  contact_s: number; contact_source: 'reviewer' | 'dataset' | 'camera_jolt'
+  closing_basis: 'tracked_vehicle' | 'stationary_obstacle'; closing_mps: number; scenario: Scenario
+  warning_s: number | null; request_s: number | null; brake_onset_s: number | null; camera_request_s: number | null
+  outcome: 'stopped' | 'speed_matched' | 'collision'; collided: boolean
+  impact_speed_kph: number; unbraked_impact_kph: number; remaining_gap_m: number
+  output: { sha256: string; duration_s: number }
+}
+export interface AebVideo {
+  status: 'none' | 'running' | 'done' | 'failed'; progress: number; error: string | null
+  candidates: number[]; result: AebVideoResult | null
+}
+
 export interface RunSummary { id: string; title: string; status: RunStatus; revision: number; created_at: number }
 interface Artifact { name: string; url: string; sha256: string | null }
 interface Artifacts { source: Artifact; analysis: Artifact; processed: Artifact | null }

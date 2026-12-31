@@ -3,6 +3,7 @@ import { useVideo } from '../lib/useVideo'
 import { api } from '../api'
 import { VideoChart } from '../components/VideoChart'
 import { VideoEvidence } from '../components/VideoEvidence'
+import { AebReplay } from '../components/AebReplay'
 import { DetectorPicker } from '../components/DetectorPicker'
 import { Card, Stat } from '../components/ui/Card'
 import { Icon } from '../components/ui/Icon'
@@ -188,6 +189,8 @@ export function VideoPage({ run, health, go }: { run: Run; health: Health | null
   const [history, setHistory] = useState<VideoRecord[]>([])
   const [fps, setFps] = useState(5), [confidence, setConfidence] = useState(.35), [confirm, setConfirm] = useState(3)
   const [submitting, setSubmitting] = useState(false)
+  const [collision, setCollision] = useState(false)
+  const [aebFor, setAebFor] = useState<string | null>(null)  // analysis that continues with an AEB video
   const aeb = useMemo(() => (verified && useVerified ? { ...DEFAULT_AEB, ...verified } : DEFAULT_AEB), [verified, useVerified])
   const busy = submitting || pending
   const progress = submitting ? 0 : Math.round((current?.progress ?? 0) * 100)
@@ -214,7 +217,11 @@ export function VideoPage({ run, health, go }: { run: Run; health: Health | null
       ...(intrinsics ? { calibration_width_px: +width, focal_length_px: +fx } : {}),
       closing_offset_kph: offset, sample_fps: fps, confidence, confirm_frames: confirm, ...aeb,
       ...(snap && verified && useVerified ? { run_id: snap.id, revision: snap.revision } : {}) }
-    try { selectVideo((await (clip ? api.analyzeNexar(clip, p) : api.uploadVideo(file!, p))).video_id) }
+    try {
+      const { video_id } = await (clip ? api.analyzeNexar(clip, p) : api.uploadVideo(file!, p))
+      setAebFor(collision ? video_id : null)
+      selectVideo(video_id)
+    }
     catch (e) { setError((e as Error).message) }
     finally { setSubmitting(false) }
   }
@@ -244,6 +251,7 @@ export function VideoPage({ run, health, go }: { run: Run; health: Health | null
               <select className="mt-1 w-full" value={clip} onChange={e => {
                 setClip(e.target.value); setFile(null)
                 if (e.target.value) { setFov(120); setFps(5); setOffset(0) }
+                setCollision(clips.find(c => c.clip_id === e.target.value)?.label === 1)
               }}>
                 <option value="">Use an upload</option>
                 {clips.map(c => <option key={c.clip_id} value={c.clip_id}>{c.clip_id} · {c.label ? 'collision or near collision' : 'normal'}</option>)}
@@ -304,6 +312,8 @@ export function VideoPage({ run, health, go }: { run: Run; health: Health | null
                 <span className="chip">actuation {aeb.actuation_delay_s} s</span><span className="chip">decel {aeb.brake_decel_mps2} m/s²</span>
               </div>
             </div>
+            <label className="flex items-start gap-2 rounded-lg bg-mist px-3 py-2 text-sm"><input type="checkbox" className="mt-0.5 h-4 w-4" checked={collision}
+              onChange={e => setCollision(e.target.checked)} /><span><strong>This video shows a collision.</strong> After the analysis, also build the version with AEB applied.</span></label>
             <button className="btn-primary w-full" disabled={(!file && !clip) || busy || badGeometry} onClick={start}>{busy ? 'Analysing…' : <>Analyse the video <Icon name="play" /></>}</button>
             {busy && <p role="status" className="text-sm">
               {submitting ? (file ? 'Uploading and checking video…' : 'Opening clip…') :
@@ -333,6 +343,7 @@ export function VideoPage({ run, health, go }: { run: Run; health: Health | null
             Brake requests are replay predictions. The first eligible simulation uses an estimated gap and assumed ego speed.
             Video evidence cannot approve requirements.
           </p>
+          <AebReplay key={'aeb-' + result.id} result={result} auto={aebFor === result.id} onAuto={() => setAebFor(null)} />
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <Stat icon="eye" label="Samples with a target" value={`${Math.round((s.frames_with_target / Math.max(s.frames_analyzed, 1)) * 100)}%`} hint={`${s.frames_with_target} of ${s.frames_analyzed} frames${Object.keys(s.labels).length ? ` · ${Object.entries(s.labels).map(([k, n]) => `${k} ×${n}`).join(', ')}` : ' · nothing detected'}`} />
             <Stat icon="clock" label="Minimum estimated TTC" value={s.min_ttc_s !== null ? estimateTtc(s.min_ttc_s) : '–'} tone={s.min_ttc_s !== null && s.min_ttc_s < result.params.ttc_threshold_s ? 'fail' : 'ink'} />

@@ -80,6 +80,17 @@ flowchart TD
 4. [Event logic](backend/app/vision/events.py) retains the interval, track, source frames, anchor, uncertainty and candidate assessments. Eligible events automatically run the [solver](backend/app/judge/aeb_sim.py) using an estimated gap and a constant target speed. The saved case includes its scenario, metrics and baseline comparison. Extra assumed closure affects replay only.
 5. The [renderer](backend/app/vision/render.py) decodes the source again and checks frame indices and timing before encoding a silent H.264 MP4. It verifies packet timestamps and durations. Source and output retrieval check available digests. Playback supports HTTP range requests.
 
+### The same video with AEB applied
+
+Tick **This video shows a collision** before the analysis, or use **Build the video with AEB** on a finished one. The page then plays the original clip beside a version in which the car brakes. It is a simulation built from the original images.
+
+1. The [impact time](backend/app/vision/counterfactual.py) comes from the reviewer, then from a dataset annotation, then from a camera jolt that clearly stands out. Without a clear jolt the page suggests up to three moments and waits for a choice.
+2. The unbraked approach uses the closing speed of the tracked vehicle if that vehicle would reach contact within one second of the impact. Otherwise it assumes a stationary obstacle at the assumed ego speed.
+3. The same solver as the acceptance suite brakes from that approach with the TTC threshold, latency, actuation delay, pressure buildup and deceleration of the analysis.
+4. Each output image is the original frame at the modeled gap, so the picture slows down and holds where the car stops. No image is generated. If the model still collides, the video shows the impact and its reduced speed.
+
+The model assumes the obstacle is detected on time. On the 20 local collision clips the camera replay itself requested braking before the annotated event in three. The page shows the camera's own request time beside the result. Other traffic slows down with the picture, and swerving is not modeled. The [job](backend/app/vision/aeb_video.py) stores its MP4 and a hashed record beside the analysis and leaves the analysis unchanged, so this video cannot support a review decision.
+
 ### Review and traceability
 
 For evidence-linked work, **open a pending AEB revision before uploading**. Keep its simulation parameters selected. An unlinked upload cannot be retroactively attributed to that revision.
@@ -162,6 +173,7 @@ See [interactive API documentation](http://127.0.0.1:8000/docs) after launch. Al
 | `POST /runs/{id}/review`, `GET /runs/{id}/history` | Decision and versioned history. Optional `video` carries `video_id`, `event_id` and, for linked requirements, `requirement_uid` and `requirement_version`. |
 | `POST /video`, `GET /video`, `GET /video/{id}`, `POST /video/{id}/interrupt` | Submit, list, poll and interrupt |
 | `GET /video/{id}/file`, `GET /video/{id}/processed?download=true`, `GET /video/{id}/evidence` | Original, processed attachment and exact stored JSON |
+| `POST /video/{id}/aeb`, `GET /video/{id}/aeb`, `GET /video/{id}/aeb/file?download=true` | Build the AEB version with an optional `contact_s`, poll it and download it |
 | `POST /simulate/preview`, `POST /simulate`, `GET /simulations`, `POST /adversary` | Preview, persist simulations, inspect history and explore risk |
 | `GET /runs/{id}/export/sysml`, `GET /runs/{id}/export/trace` | Human-approved exports |
 
@@ -175,7 +187,7 @@ Set-Location ..\frontend
 npm.cmd run build
 ```
 
-On 31 December 2026 the local suite passed **449 tests with no skips**. The original P0.6 suite had 410. TypeScript and the production build passed with a Vite chunk-size warning. The [Chrome regression](backend/scripts/check_review_output.py) requires Chrome and the optional Playwright harness. Use `--without-media` for review and exports alone. The full check also uses two local recordings and Tiny weights in an isolated store. See the [verification record](docs/p06-verification.md) for exact commands and results.
+On 31 December 2026 the local suite passed **573 tests with no skips**. The original P0.6 suite had 410. TypeScript and the production build passed with a Vite chunk-size warning. The [Chrome regression](backend/scripts/check_review_output.py) requires Chrome and the optional Playwright harness. Use `--without-media` for review and exports alone. The full check also uses two local recordings and Tiny weights in an isolated store. See the [verification record](docs/p06-verification.md) for exact commands and results.
 
 [GitHub Actions](https://github.com/essabriabdelghani/adas-forge/actions/workflows/ci.yml) runs three jobs on each push. They cover the backend suite without private recordings, the review and export checks in Chrome, and a Docker Compose build with a restart that must preserve a pending review. All three passed on [commit 1e7df14](https://github.com/essabriabdelghani/adas-forge/actions/runs/52982613862). An earlier backend run on [1500f1a](https://github.com/essabriabdelghani/adas-forge/actions/runs/52981114535) failed. Tests that depend on local recordings are skipped there. Docker has not been run on the Windows development host. See the [operations guide](docs/production-quality.md) for recovery and Compose checks.
 
