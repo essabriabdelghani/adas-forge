@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT))
 from app.datasets import load_nexar
 from app.domain.simulation import Scenario
 from app.judge.aeb_sim import simulate
+from app.paths import inside
 from app.vision.analyzer import video_digest
 from app.vision.audit import audit_links
 from app.vision.evaluation import read_evidence, verify_report
@@ -108,6 +109,7 @@ if __name__ == "__main__":
     parser.add_argument("--experiment", type=Path, default=ROOT / "evaluations/p04_1")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
+    args.data = inside(args.data)
     if args.out.exists() or any(args.out.resolve().is_relative_to(p.resolve())
                                 for p in (args.data, args.source, args.experiment)):
         parser.error("Choose a new CSV outside the data and evaluation directories.")

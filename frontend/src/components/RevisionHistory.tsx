@@ -1,3 +1,4 @@
+import { safeId } from '../lib/ids'
 import { useEffect, useState } from 'react'
 import { API, api } from '../api'
 import { VIDEO_KEY } from '../lib/useVideo'
@@ -12,7 +13,7 @@ function download(history: EngineeringHistory) {
 
 export function RevisionHistory({ run, go }: { run: Run; go: (view: View) => void }) {
   const replay = (id: string) => {
-    sessionStorage.setItem(VIDEO_KEY, id)
+    sessionStorage.setItem(VIDEO_KEY, safeId(id))
     go('video')
   }
   const [runs, setRuns] = useState<RunSummary[]>([])

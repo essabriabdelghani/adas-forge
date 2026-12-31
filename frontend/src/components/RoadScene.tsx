@@ -153,7 +153,7 @@ export function RoadScene({ result, autoPlay = true, loop = false, onTime, compa
         {compact && <p className="absolute bottom-2 right-3 text-[11px] text-cockpit-dim">{P.help}</p>}
       </div>
 
-      <div className={`grid grid-cols-2 gap-px border-t border-cockpit-line bg-cockpit-line ${compact ? 'sm:grid-cols-4' : 'sm:grid-cols-4'}`}>
+      <div className="grid grid-cols-2 gap-px border-t border-cockpit-line bg-cockpit-line sm:grid-cols-4">
         {[
           { k: 'Time', v: `${tc.toFixed(2)} s` },
           { k: 'Your speed', v: `${ego.toFixed(0)} km/h` },

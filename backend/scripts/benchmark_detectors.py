@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import cv2  # noqa: E402
 
+from app.paths import inside  # noqa: E402
 from app.vision.detector import COCO, REAL_WIDTH_M, YoloxDetector, ensure_model  # noqa: E402
 from app.vision.metrics import evaluate  # noqa: E402
 from app.vision.registry import DETECTORS  # noqa: E402
@@ -52,7 +53,7 @@ def main() -> int:
     results = []
     for name in a.models:
         m = DETECTORS[name]
-        det = YoloxDetector(ensure_model(Path(a.models_dir) / m["file"], m["url"]), conf=0.01)
+        det = YoloxDetector(ensure_model(inside(a.models_dir) / m["file"], m["url"]), conf=0.01)
         det.detect(cv2.imread(str(images[0])))  # échauffement
         preds, spent = [], 0.0
         for p in images:
@@ -64,9 +65,9 @@ def main() -> int:
         res = evaluate(preds, truths)
         results.append({"name": name, "ms_per_image": round(1000 * spent / len(images), 1), **res})
         print(f"{name:11s} {results[-1]['ms_per_image']:7.1f} ms  mAP50 {res['map50']:.3f}  précision {res['precision']:.3f}  rappel {res['recall']:.3f}")
-    meta = {"dataset": Path(a.data).name, "images": len(images), "instances": results[0]["instances"], "cpu_cores": os.cpu_count(),
+    meta = {"dataset": Path(a.data).name, "images": len(images), "instances": sum(map(len, truths)), "cpu_cores": os.cpu_count(),
             "machine": platform.machine(), "note": "COCO128 (train2017): optimistic scores, use for comparing models only."}
-    Path(a.out).write_text(json.dumps({"meta": meta, "results": results}, indent=1), encoding="utf-8")
+    inside(a.out).write_text(json.dumps({"meta": meta, "results": results}, indent=1), encoding="utf-8")
     print(f"Résultats écrits dans {a.out}")
     return 0
 

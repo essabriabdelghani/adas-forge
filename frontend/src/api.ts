@@ -2,6 +2,8 @@ import type { ExecutionLog, SimulationPreview, SimulationRecord, EngineeringHist
 
 import type { AebVideo, NexarClip, VideoRecord } from './types'
 
+import { safeId } from './lib/ids'
+
 export const API = import.meta.env.VITE_API_URL ?? ''
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
@@ -22,22 +24,22 @@ export const api = {
   parse: (source: string) => call<{ model: SystemModel; issues: Issue[] }>('/diagram/parse', post({ source })),
   startRun: (source: string, title: string, policy: Policy) => call<{ run_id: string }>('/runs', post({ source, title, policy })),
   recentRuns: () => call<RunSummary[]>('/runs'),
-  executions: (id: string) => call<ExecutionLog>(`/runs/${id}/executions`),
-  recover: (id: string) => call<{run_id: string}>(`/runs/${id}/recover`, post({})),
-  history: (id: string) => call<EngineeringHistory>(`/runs/${id}/history`),
-  getRun: (id: string) => call<Snapshot>(`/runs/${id}`),
-  review: (id: string, d: Decision, token?: string) => call<{ ok: boolean }>(`/runs/${id}/review`, {
+  executions: (id: string) => call<ExecutionLog>(`/runs/${safeId(id)}/executions`),
+  recover: (id: string) => call<{run_id: string}>(`/runs/${safeId(id)}/recover`, post({})),
+  history: (id: string) => call<EngineeringHistory>(`/runs/${safeId(id)}/history`),
+  getRun: (id: string) => call<Snapshot>(`/runs/${safeId(id)}`),
+  review: (id: string, d: Decision, token?: string) => call<{ ok: boolean }>(`/runs/${safeId(id)}/review`, {
     ...post(d), headers: token ? { Authorization: `Bearer ${token}` } : {},
   }),
   simulate: (s: Partial<Scenario>) => call<SimResult>('/simulate', post(s)),
   preview: (s: Partial<Scenario>) => call<SimulationPreview>('/simulate/preview', post(s)),
   scenarios: () => call<Scenario[]>('/simulate/scenarios'),
   suite: () => call<{ results: SimResult[] }>('/simulate/suite', post({})),
-  savedSimulation: (id: string) => call<SimResult>(`/simulations/${id}`),
+  savedSimulation: (id: string) => call<SimResult>(`/simulations/${safeId(id)}`),
   simulations: () => call<(SimulationRecord & {scenario_id: string})[]>('/simulations'),
   adversary: (params: Record<string, number>, obstacle_speed_kph: number) => call<RiskMap>('/adversary', post({ ...params, obstacle_speed_kph })),
   exportText: async (id: string, kind: 'sysml' | 'trace') => {
-    const res = await fetch(`${API}/api/runs/${id}/export/${kind}`)
+    const res = await fetch(`${API}/api/runs/${safeId(id)}/export/${kind}`)
     if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
     return res.text()
   },
@@ -55,17 +57,17 @@ export const api = {
   detectors: () => call<Detectors>('/detectors'),
   recentVideos: () => call<VideoRecord[]>('/video'),
   nexarClips: () => call<NexarClip[]>('/video/nexar'),
-  analyzeNexar: (id: string, p: VideoParams) => call<{ video_id: string }>(`/video/nexar/${id}`, post(p)),
-  interruptVideo: (id: string) => call<{ ok: boolean }>(`/video/${id}/interrupt`, post({})),
-  videoEvidence: (id: string, stored: boolean) => `${API}/api/video/${id}${stored ? '/evidence' : ''}`,
-  getVideo: (id: string, signal?: AbortSignal) => call<VideoResult>(`/video/${id}`, { signal }),
-  processedUrl: (id: string, download = false) => `${API}/api/video/${id}/processed${download ? '?download=true' : ''}`,
-  aebVideo: (id: string) => call<AebVideo>(`/video/${id}/aeb`),
-  buildAebVideo: (id: string, contact_s: number | null) => call<AebVideo>(`/video/${id}/aeb`, post({ contact_s })),
+  analyzeNexar: (id: string, p: VideoParams) => call<{ video_id: string }>(`/video/nexar/${safeId(id)}`, post(p)),
+  interruptVideo: (id: string) => call<{ ok: boolean }>(`/video/${safeId(id)}/interrupt`, post({})),
+  videoEvidence: (id: string, stored: boolean) => `${API}/api/video/${safeId(id)}${stored ? '/evidence' : ''}`,
+  getVideo: (id: string, signal?: AbortSignal) => call<VideoResult>(`/video/${safeId(id)}`, { signal }),
+  processedUrl: (id: string, download = false) => `${API}/api/video/${safeId(id)}/processed${download ? '?download=true' : ''}`,
+  aebVideo: (id: string) => call<AebVideo>(`/video/${safeId(id)}/aeb`),
+  buildAebVideo: (id: string, contact_s: number | null) => call<AebVideo>(`/video/${safeId(id)}/aeb`, post({ contact_s })),
   aebVideoUrl: (id: string, version: string, download = false) =>
-    `${API}/api/video/${id}/aeb/file?v=${version.slice(0, 12)}${download ? '&download=true' : ''}`,
-  videoUrl: (id: string) => `${API}/api/video/${id}/file`,
+    `${API}/api/video/${safeId(id)}/aeb/file?v=${version.slice(0, 12)}${download ? '&download=true' : ''}`,
+  videoUrl: (id: string) => `${API}/api/video/${safeId(id)}/file`,
   memory: (kind?: string) => call<MemoryItem[]>(`/memory${kind ? `?kind=${kind}` : ''}`),
   addMemory: (kind: string, text: string) => call<MemoryItem>('/memory', post({ kind, text })),
-  deleteMemory: (id: string) => call<{ ok: boolean }>(`/memory/${id}`, { method: 'DELETE' }),
+  deleteMemory: (id: string) => call<{ ok: boolean }>(`/memory/${safeId(id)}`, { method: 'DELETE' }),
 }

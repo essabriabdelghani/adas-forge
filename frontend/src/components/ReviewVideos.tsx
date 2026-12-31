@@ -1,15 +1,22 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import type { VideoRecord, VideoResult, VideoSelection } from '../types'
+import { safeId } from '../lib/ids'
 import { VideoEvidence } from './VideoEvidence'
 
 export const selectionKey = (id: string, revision: number) => `adas.evidence.${id}.${revision}`
+
+/** Keep only the four known fields, each reduced to a plain identifier or number. */
+const plain = (s: VideoSelection): VideoSelection => ({
+  video_id: s.video_id && safeId(s.video_id), event_id: s.event_id && safeId(s.event_id),
+  ...(s.requirement_uid ? { requirement_uid: safeId(s.requirement_uid), requirement_version: Number(s.requirement_version) } : {}),
+})
 
 function restore(key: string): VideoSelection {
   const empty = { video_id: '', event_id: '' }
   try {
     const value = JSON.parse(sessionStorage.getItem(key) || 'null')
-    if (value && /^[a-f0-9]{32}$/.test(value.video_id)) return value
+    if (value && /^[a-f0-9]{32}$/.test(value.video_id)) return plain(value)
   } catch { /* Discard unreadable tab state. */ }
   return empty
 }
@@ -27,7 +34,7 @@ export function useReviewVideos(id: string, revision: number) {
     setSelected(choice)
     setError('')
     try {
-      if (choice.video_id) sessionStorage.setItem(key, JSON.stringify(choice))
+      if (choice.video_id) sessionStorage.setItem(key, JSON.stringify(plain(choice)))
       else sessionStorage.removeItem(key)
     } catch { setError('Could not store the selection for reload. Check browser storage.') }
   }

@@ -18,6 +18,10 @@ import csv
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app.paths import inside  # noqa: E402
+
 REPO = "nexar-ai/nexar_collision_prediction"
 EMPTY = {"", "nan", "none", "null"}
 
@@ -94,7 +98,7 @@ def main() -> int:
         print("Exemples :", files[:20])
         return 0
 
-    out = Path(a.out)
+    out = inside(a.out)
     out.mkdir(parents=True, exist_ok=True)
     ann = next((c for c in csvs if Path(c).name.lower() == "train.csv"), csvs[0])
     ann_path = hf_hub_download(a.repo, ann, repo_type="dataset", local_dir=out)

@@ -9,6 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from app.paths import inside
 from app.vision.anticipation import Config, STRONG, replay
 from app.vision.audit import audit_links, window_diagnostics
 from app.vision.evaluation import read_evidence, verify_report
@@ -241,6 +242,7 @@ def evaluate(development=False):
 def export(out: Path, tables):
     if out.exists() or out.resolve().parent != LAB.resolve() or LAB.resolve() != ROOT / "evaluations/p04_2":
         raise ValueError("Choose a new child directory of evaluations/p04_2")
+    out = inside(out.name, str(LAB))
     out.mkdir()
     for name, rows in tables.items():
         with (out / f"p04_2-{name}.csv").open("x", newline="", encoding="utf8") as stream:

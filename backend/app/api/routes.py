@@ -285,6 +285,19 @@ def interrupt_video(video_id: str):
     return {"ok": True}
 
 
+def _store_upload(source, dest, limit_mb: int) -> None:
+    """Copy in bounded chunks. Runs in a worker thread so a slow disk cannot stall other requests."""
+    size = 0
+    with open(dest, "xb") as out:
+        while chunk := source.read(1024 * 1024):
+            size += len(chunk)
+            if size > limit_mb * 1024 * 1024:
+                raise HTTPException(413, f"Video too large (limit {limit_mb} MB).")
+            out.write(chunk)
+    if not size:
+        raise HTTPException(422, "Empty video.")
+
+
 @router.post("/video")
 async def upload_video(request: Request, file: UploadFile = File(...), ego_speed_kph: float = Form(50), fov_deg: float = Form(90),
                        closing_offset_kph: float = Form(0), lane_mode: str = Form("ego"), quality: str = Form("fast"),
@@ -325,16 +338,9 @@ async def upload_video(request: Request, file: UploadFile = File(...), ego_speed
     except ValidationError as e:
         raise HTTPException(422, e.errors()[0]["msg"])
     vid, folder = k.videos.new_dir()
-    dest, size, limit = folder / f"video{ext}", 0, k.settings.video_max_mb * 1024 * 1024
+    dest = folder / f"video{ext}"
     try:
-        with open(dest, "xb") as out:
-            while chunk := await file.read(1024 * 1024):
-                size += len(chunk)
-                if size > limit:
-                    raise HTTPException(413, f"Video too large (limit {k.settings.video_max_mb} MB).")
-                out.write(chunk)
-        if not size:
-            raise HTTPException(422, "Empty video.")
+        await run_in_threadpool(_store_upload, file.file, dest, k.settings.video_max_mb)
         try:
             await run_in_threadpool(validate_upload, dest, k.settings.video_max_seconds)
         except ValueError as exc:

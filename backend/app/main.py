@@ -34,8 +34,9 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="ADAS-Forge API", version="0.1.0", lifespan=lifespan)
+app.add_middleware(RequestLog)
+# Added last, so it wraps every other layer and error responses keep their CORS headers.
 app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in get_settings().cors_origins.split(",")],
                    allow_methods=["*"], allow_headers=["*"], expose_headers=["X-Request-ID"])
-app.add_middleware(RequestLog)
 install_handlers(app)
 app.include_router(router)

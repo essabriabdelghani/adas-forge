@@ -22,6 +22,7 @@ COCO = ["person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "t
 # Largeur réelle typique (m) utilisée pour estimer la distance à partir de la largeur de la boîte (modèle sténopé).
 REAL_WIDTH_M = {"person": 0.5, "bicycle": 0.6, "car": 1.8, "motorcycle": 0.8, "bus": 2.5, "truck": 2.5}
 ROAD_IDS = {COCO.index(n) for n in REAL_WIDTH_M}
+NMS_IOU = 0.45
 
 
 class Detector(Protocol):
@@ -53,13 +54,13 @@ def _grids(size: tuple[int, int], strides=(8, 16, 32)):
 
 
 class YoloxDetector:
-    def __init__(self, model_path: Path, conf: float = 0.35, nms: float = 0.45):
+    def __init__(self, model_path: Path, conf: float = 0.35):
         import onnxruntime as ort
 
         if not model_path.is_file():
             raise FileNotFoundError("Missing ONNX weights")
-        if not 0 < conf < 1 or not 0 < nms < 1:
-            raise ValueError("Invalid detection thresholds")
+        if not 0 < conf < 1:
+            raise ValueError("Invalid detection threshold")
         raw = model_path.read_bytes()
         options = ort.SessionOptions()
         options.intra_op_num_threads = 2
@@ -70,11 +71,11 @@ class YoloxDetector:
             raise ValueError("Unsupported YOLOX input")
         self.input_name, self.size = inp.name, (int(inp.shape[2]), int(inp.shape[3]))
         self.grids, self.strides = _grids(self.size)
-        self.conf, self.nms = conf, nms
+        self.conf = conf
         digest = hashlib.sha256(raw).hexdigest()
         self.info = {"name": model_path.stem, "version": digest, "id": f"{model_path.stem}@{digest}",
                      "runtime": ort.__version__, "provider": self.sess.get_providers()[0],
-                     "input": inp.shape, "nms_iou": nms, "confidence": conf, "classes": list(REAL_WIDTH_M),
+                     "input": inp.shape, "nms_iou": NMS_IOU, "confidence": conf, "classes": list(REAL_WIDTH_M),
                      "preprocessing": "BGR float32 CHW, aspect fit, top-left, pad 114"}
 
     def detect(self, frame: np.ndarray) -> list[Detection]:
@@ -106,7 +107,7 @@ class YoloxDetector:
         idx = []
         for label in np.unique(cls):
             subset = np.flatnonzero(cls == label)
-            keep = cv2.dnn.NMSBoxes(boxes[subset].tolist(), conf[subset].tolist(), self.conf, self.nms)
+            keep = cv2.dnn.NMSBoxes(boxes[subset].tolist(), conf[subset].tolist(), self.conf, NMS_IOU)
             idx.extend(subset[int(i)] for i in np.array(keep).flatten())
         dets = []
         for i in sorted(idx, key=lambda i: -conf[i]):

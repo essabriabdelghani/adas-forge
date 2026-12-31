@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
+import { safeId } from './ids'
 import type { VideoResult } from '../types'
 
 export const VIDEO_KEY = 'adas.video'
@@ -15,7 +16,7 @@ export function useVideo() {
   const [paused, setPaused] = useState(false)
   const selectVideo = (id: string | null) => {
     setPaused(false); setPollError(''); setId(id)
-    if (id) sessionStorage.setItem(VIDEO_KEY, id)
+    if (id) sessionStorage.setItem(VIDEO_KEY, safeId(id))
     else { sessionStorage.removeItem(VIDEO_KEY); setResult(null) }
     setAttempt(n => n + 1)
   }

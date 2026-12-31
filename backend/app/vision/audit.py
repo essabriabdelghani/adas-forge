@@ -1,4 +1,5 @@
 """Validate revision-bound visual evidence. Never issue an engineering verdict."""
+import math
 from itertools import groupby
 
 from app.domain.simulation import MODEL_VERSION
@@ -32,7 +33,7 @@ def _check_scenario(event, frames, params):
             or sim["reference_case"] != event.scenario_id or sim["observed_braking_s"] is not None
             or gap is None or sc["obstacle_distance_m"] != gap or sim["initial_gap_m"] != gap
             or sc["ego_speed_kph"] != params.ego_speed_kph or speed is None
-            or sc["obstacle_speed_kph"] != params.ego_speed_kph - 3.6 * speed
+            or not math.isclose(sc["obstacle_speed_kph"], params.ego_speed_kph - 3.6 * speed, abs_tol=1e-9)
             or any(sc[k] != getattr(params, k) for k in (
                 "ttc_threshold_s", "sensor_latency_s", "actuation_delay_s", "brake_decel_mps2",
                 "sensor_range_m", "pressure_rise_s"))):

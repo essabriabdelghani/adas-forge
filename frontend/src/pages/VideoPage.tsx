@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useVideo } from '../lib/useVideo'
 import { api } from '../api'
+import { safeId } from '../lib/ids'
 import { VideoChart } from '../components/VideoChart'
 import { VideoEvidence } from '../components/VideoEvidence'
 import { AebReplay } from '../components/AebReplay'
@@ -230,7 +231,7 @@ export function VideoPage({ run, health, go }: { run: Run; health: Health | null
   const review = result && snap?.pending_review && result.revision_ref?.run_id === snap.id &&
     result.revision_ref.revision === snap.revision && !result.processing.experimental_path_check
     ? (event_id: string) => {
-      sessionStorage.setItem(selectionKey(snap.id, snap.revision), JSON.stringify({ video_id: result.id, event_id }))
+      sessionStorage.setItem(selectionKey(snap.id, snap.revision), JSON.stringify({ video_id: safeId(result.id), event_id: safeId(event_id) }))
       go('review')
     } : undefined
 

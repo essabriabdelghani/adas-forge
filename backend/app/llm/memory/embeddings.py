@@ -26,7 +26,7 @@ class HashEmbedder:
             toks = re.findall(r"\w+", text.lower())
             feats = toks + [f"{a}_{b}" for a, b in zip(toks, toks[1:])]
             for f in feats:
-                h = int(hashlib.md5(f.encode()).hexdigest(), 16)
+                h = int(hashlib.md5(f.encode(), usedforsecurity=False).hexdigest(), 16)
                 vec[h % self.dim] += 1.0 if (h >> 64) & 1 else -1.0
             norm = math.sqrt(sum(x * x for x in vec)) or 1.0
             out.append([x / norm for x in vec])
