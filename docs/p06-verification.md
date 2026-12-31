@@ -126,7 +126,7 @@ This table covers the later change that runs the containers without root, bundle
 
 | Check | Result |
 |---|---|
-| Full backend, four parallel processes | **592 passed**, zero failures or skips. 19 cases are new |
+| Full backend, four parallel processes | **593 passed**, zero failures or skips. 20 cases are new |
 | Image build and health | Backend and frontend healthy. Backend runs as uid 10001 and nginx as uid 101 |
 | Generated clip through the proxy | Analysis, AEB video and download digests passed with the bundled model |
 | Recorded clip 00208 in Chrome against the containers | Passed in 82 s with no page error. The model stops closing with 5.4 m left |

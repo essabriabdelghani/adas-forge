@@ -70,7 +70,7 @@ export function useReviewVideos(id: string, revision: number) {
   const note = link && event ? `Review evidence ${vid}/${event.id}, track #${event.track_id} at ${event.anchor_s.toFixed(3)} s. ${event.evidence} ${link.reason} ${event.uncertainty}` : ''
   return { videos, video, vid, choose, event, link, selection, note, origin, error, retry: () => setRetry(n => n + 1),
     clear: () => { setError(''); setResult(undefined); choose({ video_id: '', event_id: '' }) },
-    open: (video_id: string) => { setError(''); setResult(undefined); choose({ video_id, event_id: '' }) } }
+    open: (id: string) => { setError(''); setResult(undefined); choose({ video_id: videos.find(v => v.id === id)?.id ?? '', event_id: '' }) } }
 }
 
 export function ReviewVideos({ evidence, revision, addNote, locked }: {
@@ -95,7 +95,7 @@ export function ReviewVideos({ evidence, revision, addNote, locked }: {
       <div className="grid gap-3 md:grid-cols-2">
         <label>Risk event
           <select className="block w-full" value={event?.id ?? ''}
-            onChange={e => choose({ video_id: vid, event_id: e.target.value })}>
+            onChange={e => choose({ video_id: vid, event_id: video.events.find(r => r.id === e.target.value)?.id ?? '' })}>
             <option value="">Select an event</option>
             {video.events.map(e => <option key={e.id} value={e.id}>{e.id} · {e.kind.replace(/_/g, ' ')} · {e.anchor_s.toFixed(3)} s · #{e.track_id}</option>)}
           </select>
