@@ -11,6 +11,7 @@ from app.llm.client import extract_json
 from app.main import app
 from app.paths import BACKEND, inside
 from app.vision import service
+from app.vision.detector import YoloxDetector
 from app.vision.service import VideoService
 
 
@@ -79,3 +80,12 @@ def test_error_responses_keep_cors_headers(container):
     assert response.status_code == 404 and response.headers["access-control-allow-origin"] == origin
     assert response.headers["x-request-id"]
     assert "access-control-allow-origin" not in other.headers
+
+
+def test_detection_threshold_is_checked_on_every_change():
+    detector = YoloxDetector.__new__(YoloxDetector)
+    detector.conf = 0.35
+    for value in (0, 1, -0.1, 1.5, float("nan")):
+        with pytest.raises(ValueError):
+            detector.conf = value
+    assert detector.conf == 0.35

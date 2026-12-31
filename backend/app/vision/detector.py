@@ -59,8 +59,7 @@ class YoloxDetector:
 
         if not model_path.is_file():
             raise FileNotFoundError("Missing ONNX weights")
-        if not 0 < conf < 1:
-            raise ValueError("Invalid detection threshold")
+        self.conf = conf
         raw = model_path.read_bytes()
         options = ort.SessionOptions()
         options.intra_op_num_threads = 2
@@ -71,12 +70,21 @@ class YoloxDetector:
             raise ValueError("Unsupported YOLOX input")
         self.input_name, self.size = inp.name, (int(inp.shape[2]), int(inp.shape[3]))
         self.grids, self.strides = _grids(self.size)
-        self.conf = conf
         digest = hashlib.sha256(raw).hexdigest()
         self.info = {"name": model_path.stem, "version": digest, "id": f"{model_path.stem}@{digest}",
                      "runtime": ort.__version__, "provider": self.sess.get_providers()[0],
                      "input": inp.shape, "nms_iou": NMS_IOU, "confidence": conf, "classes": list(REAL_WIDTH_M),
                      "preprocessing": "BGR float32 CHW, aspect fit, top-left, pad 114"}
+
+    @property
+    def conf(self) -> float:
+        return self._conf
+
+    @conf.setter
+    def conf(self, value: float) -> None:
+        if not 0 < value < 1:
+            raise ValueError("Invalid detection threshold")
+        self._conf = value
 
     def detect(self, frame: np.ndarray) -> list[Detection]:
         h, w = frame.shape[:2]
