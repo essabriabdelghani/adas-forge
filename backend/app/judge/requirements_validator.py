@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 
+from app.judge.param_extractor import is_aeb_controller, parse_clause
 from app.domain.models import BlockKind, Issue, Requirement, SystemModel
 
 _VAGUE = ("fast", "quickly", "appropriate", "adequate", "as soon as possible", "sufficient", "user-friendly", "etc")
@@ -42,7 +43,57 @@ def validate_requirements(reqs: list[Requirement], model: SystemModel, *, checks
     for b in model.blocks:
         if b.kind in _COVERED_KINDS:
             check("R008", b.id in covered, f"Block {b.label} has no requirement.", block=b.id)
+    if any(is_aeb_controller(b) for b in model.blocks):
+        _check_aeb(reqs, model, check)
     return issues
+
+
+def _check_aeb(reqs, model, check):
+    """Fail closed on ambiguous physical inputs, including masked errors on a second sensor."""
+    bindings = {}
+    for r in reqs:
+        clause = parse_clause(r, model)
+        if not clause:
+            if any(b and b.kind in (*_COVERED_KINDS, BlockKind.hmi)
+                   for b in (model.block(bid) for bid in r.block_ids)):
+                check("R010", False, f"{r.id}: unsupported AEB clause. Check block label, polarity, units and "
+                      "bounds. Give both brake onset and deceleration deadlines from the request.", r)
+            else:
+                check("R011", False, f"{r.id}: no supported physical assertion. Review manually.", r,
+                      severity="warning")
+            continue
+        block = r.block_ids[0]
+        kind, values = clause.kind, clause.values
+        previous = bindings.setdefault((block, kind), (values, r.id))
+        check("R012", values == previous[0], f"{r.id}: conflicting {kind} values with {previous[1]}.", r, block)
+        if kind == "actuator":
+            check("R013", values[2] >= values[0], f"{r.id}: target deadline precedes brake onset.", r)
+        elif kind in ("rate", "processing", "warning"):
+            check("R014", values[0] > 0, f"{r.id}: the {kind} limit must be positive.", r)
+        elif kind == "sensor":
+            check("R015", 0 < values[0] <= 500 and 0 < values[1] <= 1,
+                  f"{r.id}: sensor range must be in (0, 500] m and latency in (0, 1] s.", r)
+        if kind == "warning":
+            check("R022", values[0] >= 0.1, f"{r.id}: a {values[0]:g} s warning lead gives the driver no time to react. "
+                  "Check the unit.", r, severity="warning")
+        if kind in ("trigger", "warning", "actuator"):
+            check("R016", r.verification == "simulation",
+                  f"{r.id}: select simulation to check the {kind} timing contract.", r)
+    for b in model.blocks:
+        if b.kind == BlockKind.sensor:
+            check("R017", (b.id, "sensor") in bindings, f"{b.label} needs its own range and latency.", block=b.id)
+        elif b.kind == BlockKind.actuator:
+            check("R018", (b.id, "actuator") in bindings,
+                  f"{b.label} needs separate brake onset and deceleration deadlines.", block=b.id)
+        elif is_aeb_controller(b):
+            check("R019", (b.id, "trigger") in bindings, f"{b.label} needs a positive braking request predicate.",
+                  block=b.id)
+        elif b.kind == BlockKind.hmi:
+            check("R020", (b.id, "warning") in bindings,
+                  f"{b.label} needs a warning lead time before the emergency request.", block=b.id)
+        elif b.kind == BlockKind.controller:
+            check("R021", (b.id, "rate") in bindings or (b.id, "processing") in bindings,
+                  f"{b.label} needs an update rate or a processing deadline.", block=b.id)
 
 
 def errors(issues: list[Issue]) -> list[Issue]:

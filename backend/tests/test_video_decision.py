@@ -69,6 +69,37 @@ def test_decision_checks_exact_evidence_and_keeps_gate_on_error(linked):
     assert review["video_evidence"]["event"]["id"] == pick["event_id"]
 
 
+def test_citation_cannot_be_detached_reassigned_or_orphaned(linked):
+    client, service, rid, snap, pick = linked
+    rows = deepcopy(snap["requirements"])
+    target = next(q for q in rows if q["uid"] == pick["requirement_uid"])
+    citation = f"Review evidence {pick['video_id']}/{pick['event_id']}, track detail."
+    target["rationale"] += " " + citation
+
+    def submit(requirements, video):
+        return client.post(f"/api/runs/{rid}/review", json=decision(
+            snap, "edit", requirements=requirements, video=video))
+
+    assert submit(rows, None).status_code == 422
+    assert submit(rows, {**pick, "event_id": "E999"}).status_code == 422
+    assert submit([q for q in rows if q is not target], pick).status_code == 422
+    other = next(q for q in rows if q is not target)
+    other["rationale"] += " " + citation
+    assert submit(rows, pick).status_code == 422
+    assert service.runs.snapshot(rid) == snap
+    assert not service.runs.history.history(rid)["revisions"][-1]["reviews"]
+    other["rationale"] = next(q["rationale"] for q in snap["requirements"] if q["uid"] == other["uid"])
+    assert submit(rows, pick).status_code == 200
+    new = wait_status(service.runs, rid, "waiting_review", 40)
+    assert new["revision"] == snap["revision"] + 1
+    # An inherited citation refers to the earlier review. No relinking to a new revision.
+    after = deepcopy(new["requirements"])
+    next(q for q in after if q["uid"] == pick["requirement_uid"])["rationale"] += " Follow-up."
+    assert client.post(f"/api/runs/{rid}/review", json=decision(
+        new, "edit", requirements=after)).status_code == 200
+    wait_status(service.runs, rid, "waiting_review", 40)
+
+
 def test_event_edit_requires_new_checks_and_separate_approval(linked):
     client, service, rid, snap, pick = linked
     url = f"/api/runs/{rid}/review"

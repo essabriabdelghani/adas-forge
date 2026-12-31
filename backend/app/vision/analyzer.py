@@ -85,6 +85,16 @@ def analyze_video(path: Path, detector: Detector, params: VideoParams, max_secon
     with release_stream(samples(path, max_seconds, rate, meta, on_progress)) as stream:
         for i, t, image in stream:
             if tracker is None:
+                if params.calibration_width_px is not None and params.calibration_width_px != meta["width"]:
+                    raise ValueError("Calibration width differs from the decoded video width.")
+                fx = focal_px(meta["width"], params.fov_deg)
+                if params.focal_length_px is not None:
+                    meta["assumed"].remove("horizontal FOV")
+                meta["camera"] = {
+                    "source": "supplied intrinsics" if params.focal_length_px is not None else "assumed FOV",
+                    "focal_length_px": fx, "width_px": meta["width"],
+                    "range_scales": {str(angle): focal_px(meta["width"], angle) / fx for angle in (90, 120)},
+                }
                 interval = meta["stride"] / meta["fps"]
                 tracker = Tracker(interval)
                 meta["speed_window_s"] = max(1.0, 3 * interval)

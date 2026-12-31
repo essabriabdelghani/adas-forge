@@ -164,6 +164,7 @@ class ScenarioOutcome(BaseModel):
     outcome: Outcome | None = None
     checks: list[PhysicsCheck] = Field(default_factory=list)
     scenario: Scenario
+    decel_attained_s: float | None = None
     brake_request_s: float | None
     scenario_id: str
     name: str

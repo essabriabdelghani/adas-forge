@@ -25,8 +25,11 @@ export function useReviewVideos(id: string, revision: number) {
   const vid = selected.video_id
   const choose = (choice: VideoSelection) => {
     setSelected(choice)
-    if (choice.video_id) sessionStorage.setItem(key, JSON.stringify(choice))
-    else sessionStorage.removeItem(key)
+    setError('')
+    try {
+      if (choice.video_id) sessionStorage.setItem(key, JSON.stringify(choice))
+      else sessionStorage.removeItem(key)
+    } catch { setError('Could not store the selection for reload. Check browser storage.') }
   }
   useEffect(() => {
     let active = true

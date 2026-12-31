@@ -30,7 +30,11 @@ export function VideoEvidence({ result, onSeek, onReview }: {
         {processing.uneven_pts && <p>Uneven presentation intervals. Sampling stride is {processing.stride} frames. Time between samples varies.</p>}
         <p>Detector · {model_info.id} · threshold {model_info.confidence} · {processing.nominal_sample_fps?.toFixed(2)} nominal samples/s</p>
         <p>Assumed ego {params.ego_speed_kph} km/h · field of view {params.fov_deg}° · replay offset {params.closing_offset_kph} km/h · {params.confirm_frames} confirmations</p>
-        <p>Trigger below {params.ttc_threshold_s} s · latency {params.sensor_latency_s} s · actuation delay {params.actuation_delay_s} s · deceleration {params.brake_decel_mps2} m/s²</p>
+        {processing.camera && <p>Camera geometry · {processing.camera.source} · horizontal focal length {processing.camera.focal_length_px.toFixed(2)} px at {processing.camera.width_px} px width.
+          Holding box and object width fixed, the range would scale by {Object.entries(processing.camera.range_scales).map(([deg, scale]) => scale.toFixed(3) + '× at ' + deg + '°').join(' and ')}.
+          This sensitivity estimate does not rerun the controller or establish physical distance.</p>}
+        {params.sensor_range_m != null && <p>Longitudinal model sensing range · {params.sensor_range_m} m. Camera detections are independent.</p>}
+        <p>Trigger below {params.ttc_threshold_s} s · latency {params.sensor_latency_s} s · actuation delay {params.actuation_delay_s} s{params.pressure_rise_s != null && ` · pressure buildup ${params.pressure_rise_s} s`} · deceleration {params.brake_decel_mps2} m/s²</p>
         {ref && <p>Run · {ref.run_id} · revision {ref.revision}</p>}
       </details>
       {validation.deferred_requests?.map(d => <div key={d.at_s} className="rounded-lg bg-cockpit-2 p-3">

@@ -45,7 +45,8 @@ async function main() {
     assert(await save.isDisabled())
     await text.fill(' ')
     assert(await save.isDisabled())
-    const change = original + ' (reviewed wording)'
+    const change = original.replace('80 m ', '85 m ')
+    assert.notEqual(change, original)
     await text.fill(change)
     await label('Review comment').fill('Retain traceable wording')
     await label('Remember as a rule').check()
@@ -67,6 +68,29 @@ async function main() {
     await page.getByText(/Improvements saved as revision/).waitFor({ state: 'detached' })
     await button('Improve manually').waitFor()
     console.log('Chrome', browser.version(), 'cancel, validation, authorization, duplicate guard, save, reload and reject passed')
+    if (!clips.length) {
+      const base = url + '/api/runs/' + rid
+      assert.equal((await page.request.get(base + '/export/trace')).status(), 409)
+      await identify()
+      await button(/Approve revision/).click()
+      await page.getByText(/approved by Disposable reviewer/).waitFor()
+      const snapshot = await (await page.request.get(base)).json()
+      assert.equal(snapshot.status, 'completed')
+      assert.equal(snapshot.verification.links.length, 12)
+      for (const kind of ['trace', 'sysml']) {
+        const response = await page.request.get(base + '/export/' + kind)
+        assert(response.ok())
+        const data = await response.text()
+        assert.equal((data.match(/individual evidence - model test verified/g) || []).length, 3)
+        assert.equal((data.match(/individual evidence - untested/g) || []).length, 3)
+      }
+      await nav(/Exports/)
+      await page.getByRole('radio', { name: /Mermaid requirement diagram/ }).click()
+      await page.locator('svg[id^="mmd-"]').first().waitFor()
+      assert.deepEqual(errors, [])
+      console.log('Review, verification, gated exports and Mermaid preview passed without media.')
+      return
+    }
     await nav(/Video replay/)
     const file = page.locator('input[type=file]')
     await file.setInputFiles({ name: 'bad.mp4', mimeType: 'video/mp4', buffer: Buffer.from('invalid') })
@@ -156,6 +180,10 @@ async function main() {
     await page.locator('li').filter({ hasText: 'Explain the limits of this track before approval.' }).first().waitFor()
     await button('Add note to editable draft').click()
     const rationale = label(link.req_id + ' rationale')
+    assert(await button('Detach evidence').isDisabled())
+    assert(await label('Associated requirement').isDisabled())
+    assert(await label('Risk event').isDisabled())
+    assert(await button('Remove ' + link.req_id).isDisabled())
     const note = await rationale.inputValue()
     assert(note.includes(result.id) && note.includes(event.evidence))
     const revised = note + ' Confirm the estimate against independent telemetry.'
@@ -166,6 +194,12 @@ async function main() {
     assert.equal(await rationale.inputValue(), revised)
     await page.reload()
     assert.equal(await rationale.inputValue(), revised)
+    // The fieldset disables its descendants without setting each button's disabled property.
+    await label('Associated requirement').waitFor()
+    assert(await button('Detach evidence').isDisabled())
+    assert(await label('Associated requirement').isDisabled())
+    assert(await label('Risk event').isDisabled())
+    assert(await button('Remove ' + link.req_id).isDisabled())
     assert.equal(await label('Reviewer access token').inputValue(), '')
     assert.equal(await label('Associated requirement').inputValue(), link.uid)
     assert.equal(await label('Risk event').inputValue(), event.id)

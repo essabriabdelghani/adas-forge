@@ -89,3 +89,17 @@ The model has no validated road-level accuracy from this demonstration. The scen
 Compared an inventory of 224 pre-existing files before and after the engineering run. It covered all files under `backend/data` and `backend/evaluations`, `docs/p04*` files and `backend/app/vision/benchmark_results.json`. Total size 655,101,000 bytes. The SHA-256 over each sorted repository-relative POSIX path, a zero byte and its binary SHA-256 digest was `47303066fd1042dff7ad22cb61dda198fd192434727b9a13b8cd032ff23af754` both times. All three untracked P0.5 research files separately matched the [P0.5 hash record](production-quality-verification.md#historical-parity-and-protected-inputs). This checks content preservation only.
 
 The separate local demonstration dataset lives under ignored `data/demo-p06`. It is independent of the temporary browser test and is not needed to run from a clean checkout. No stored test outcome is shipped as an engineering decision.
+
+## Engineering corrections, 31 December 2026
+
+The sections above describe the original P0.6 run. Later corrections separate brake onset from full deceleration, reject unsupported or contradictory AEB clauses, bind video citations to their evidence and test twelve individual timing checks. The simulation also uses the slowest pressure buildup allowed by the actuator requirement, tests the fusion rate with data one interval old and suggests a threshold only when the other checks still pass.
+
+| Check on the Windows host | Result |
+|---|---|
+| Full backend, four parallel processes | **449 passed**, zero failures or skips |
+| TypeScript and production build | Passed, with the existing chunk-size warning |
+| Chrome review and exports without media | Passed |
+| Chrome review with clips 00208 and 00171 | Passed. Clip 00171 kept its 2.045 m modeled gap |
+| Static deployment checks | Passed |
+
+The Docker engine was not running on this host. The compose job in GitHub Actions builds and restarts the containers.

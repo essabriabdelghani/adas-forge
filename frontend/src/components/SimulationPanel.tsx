@@ -8,7 +8,7 @@ import { Icon } from './ui/Icon'
 export const DEFAULT_SCENARIO: Partial<Scenario> = { id:'ccrs-50', name:'Stationary target, 50 km/h', ego_speed_kph: 50, obstacle_distance_m: 60, obstacle_speed_kph: 0, ttc_threshold_s: 1.6, brake_decel_mps2: 8 }
 type Key = Exclude<keyof Scenario, 'id' | 'name' | 'target'>
 type Field = [Key, string, string, number, number, number]
-const systemKeys = ['ttc_threshold_s', 'brake_decel_mps2', 'sensor_latency_s', 'actuation_delay_s'] as const
+const systemKeys = ['sensor_range_m', 'ttc_threshold_s', 'brake_decel_mps2', 'sensor_latency_s', 'actuation_delay_s', 'pressure_rise_s'] as const
 
 function fields(sc: Scenario): [string, Field[]][] {
   const traffic: Field[] = [

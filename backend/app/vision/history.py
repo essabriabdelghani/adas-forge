@@ -1,7 +1,9 @@
 """Atomic video evidence in the engineering store. Never mutate review or verification evidence."""
 import hashlib
 import json
+import re
 import time
+from collections import Counter
 
 from app.vision.schemas import VideoResult
 
@@ -33,6 +35,35 @@ def artifacts(data, payload):
         "processed": {"name": f"adas-replay-{data['id']}.mp4", "url": base + "/processed?download=true",
                       "sha256": output.get("sha256"), "bytes": output.get("bytes")} if output else None,
     }
+
+
+_CITATION = re.compile(r"Review evidence ([a-f0-9]{32})/(E[0-9]{3,8})\b")
+
+
+def check_citations(snapshot, decision):
+    """Only newly introduced citations require evidence for this exact input revision."""
+    if decision["decision"] != "edit":
+        return
+    selection = decision.get("video") or {}
+    previous = {q["uid"]: q for q in snapshot["requirements"]}
+    proposed = decision["requirements"]
+    uid = selection.get("requirement_uid")
+    if uid and not any(q.get("uid") == uid and q.get("version") == selection["requirement_version"]
+                       for q in proposed):
+        raise ValueError("Detach the selected evidence before deleting its requirement.")
+    for q in proposed:
+        before = previous.get(q.get("uid"), {}).get("rationale", "")
+        after = q.get("rationale", "")
+        # The generated prefix is reserved. Preserve inherited notes across later edits.
+        if after == before:
+            continue
+        citations = Counter(_CITATION.findall(after))
+        if after.count("Review evidence ") != sum(citations.values()):
+            raise ValueError("Malformed video citation. Restore the original reference or remove the note.")
+        for video, event in citations - Counter(_CITATION.findall(before)):
+            if (not uid or q.get("uid") != uid or q.get("version") != selection["requirement_version"]
+                    or (video, event) != (selection["video_id"], selection["event_id"])):
+                raise ValueError("A new video citation must match the attached analysis, event and requirement.")
 
 
 class VideoHistory:

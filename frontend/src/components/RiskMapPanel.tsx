@@ -4,7 +4,7 @@ import type { RiskCell, RiskMap, Scenario } from '../types'
 import { Icon } from './ui/Icon'
 import { Segmented } from './ui/Segmented'
 
-const DEFAULT_PARAMS = { ttc_threshold_s: 1.6, sensor_latency_s: 0.1, actuation_delay_s: 0.15, brake_decel_mps2: 8 }
+const DEFAULT_PARAMS = { ttc_threshold_s: 1.6, sensor_latency_s: 0.1, actuation_delay_s: 0.15, pressure_rise_s: 0.2, brake_decel_mps2: 8 }
 const W = 680, H = 350, L = 52, R = 12, T = 16, B = 44
 const GAP_MIN = 5, GAP_MAX = 155
 

@@ -77,7 +77,7 @@ export interface MemoryItem { id: string; kind: MemoryKind; text: string; meta: 
 export interface Example { id: string; title: string; source: string }
 export interface Health {
   status: string; llm: string; embeddings: string; checkpoints: string
-  review_token_required: boolean; video_max_seconds: number; video_max_mb: number
+  hitl_policy?: Policy; review_token_required: boolean; video_max_seconds: number; video_max_mb: number
 }
 export interface VideoSelection { video_id: string; event_id: string; requirement_uid?: string; requirement_version?: number }
 export interface Decision { gate_id: number; reviewer: string; revision: number; decision: 'approve' | 'edit' | 'reject' | 'request_changes'; requirements?: Requirement[]; feedback?: string; save_as_rule?: boolean; video?: VideoSelection }
@@ -87,7 +87,7 @@ export interface ReqVerdict { req_id: string; requirement_uid: string; version: 
 export interface ScenarioOutcome { scenario_id: string; name: string; passed: boolean; impact_speed_kph: number; min_ttc_s: number; outcome?: Outcome; metrics?: SimMetrics }
 export interface Verification {
   params: Record<string, number>; sources: Record<string, string[]>; assumed: string[]; outcomes: ScenarioOutcome[]
-  verdicts: ReqVerdict[]; links: { scenario_id: string; req_id: string; requirement_uid: string; version: number; passed: boolean; test: string; expected_s: number; observed_s: number | null; tolerance_s: number }[]; all_passed: boolean
+  verdicts: ReqVerdict[]; links: { scenario_id: string; req_id: string; requirement_uid: string; version: number; passed: boolean; test: string; onset_limit_s?: number; observed_onset_s?: number | null; target_mps2?: number; peak_mps2?: number; expected_s: number; observed_s: number | null; tolerance_s: number }[]; all_passed: boolean
   suggestion: string | null; suggested_ttc_s: number | null
 }
 export interface WorstCase { scenario: Scenario; impact_speed_kph: number }
@@ -101,6 +101,7 @@ export interface VideoDetection { label: string; score: number; x: number; y: nu
 export type AebState = 'clear' | 'warning' | 'braking'
 export interface VideoFrame { t: number; frame: number | null; track_id: number | null; detections: VideoDetection[]; lead: number | null; distance_m: number | null; closing_mps: number | null; ttc_s: number | null; state: AebState }
 export interface VideoParams {
+  sensor_range_m?: number; pressure_rise_s?: number; calibration_width_px?: number; focal_length_px?: number
   ego_speed_kph: number; fov_deg: number; lane_mode: 'ego' | 'any'; quality: 'fast' | 'accurate'
   detector: DetectorName; closing_offset_kph: number; ttc_threshold_s: number; sensor_latency_s: number
   actuation_delay_s: number; brake_decel_mps2: number; sample_fps?: number; confidence?: number
@@ -134,6 +135,7 @@ export interface VideoResult {
   id: string; status: VideoRecord['status']; progress: number; error: string | null; filename: string
   video_sha256: string | null; dataset: NexarClip | null; model_info: { id?: string; confidence?: number }
   processing: {
+    camera?: { source: string; focal_length_px: number; width_px: number; range_scales: Record<string, number> }
     nominal_sample_fps?: number; truncated?: boolean; experimental_path_check?: boolean; phase?: string
     timestamp_source?: string; uneven_pts?: boolean; decoded_frames?: number; stride?: number
     output?: { codec: string; frames: number; width: number; height: number; bytes: number; sha256: string }

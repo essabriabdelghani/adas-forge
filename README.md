@@ -8,7 +8,7 @@
 
 > **Scope and safety**
 >
-> This is an offline engineering workbench. It sends no commands to a vehicle. Monocular range, closing speed and TTC depend on assumptions. A modeled outcome or a human approval provides no guarantee of collision avoidance, vehicle validation or automotive safety certification.
+> Run this workbench on a trusted local machine. The mock writer and hash embeddings work offline once dependencies and local assets are available. External providers can receive project content when enabled. The workbench sends no commands to a vehicle. Monocular range, closing speed and TTC depend on assumptions. A modeled outcome or a human approval provides no guarantee of collision avoidance, vehicle validation or automotive safety certification.
 
 ## A worked example
 
@@ -49,6 +49,12 @@ flowchart LR
 - **Engineering** — The [graph](backend/app/graph/builder.py) parses the diagram, checks the model, retrieves context and drafts requirements. The [judge](backend/app/judge) checks requirements, executes applicable AEB tests and explores adverse scenarios. A generated draft can be revised before the gate. A person decides whether to approve the reviewed revision.
 - **Storage** — Under `DATA_DIR`, `engineering.db` records runs, revisions, evidence, reviews, executions, simulations and video jobs. `checkpoints.db` stores graph progress with SQLite checkpointing. `memory.db` holds retrieval knowledge, memories and saved rules. Uploaded inputs and processed files live under `videos/{video_id}`. Back up the complete directory after stopping writers.
 
+### What the verification checks
+
+The AEB profile accepts [specific requirement forms](docs/engineering-history.md#executed-evidence) with one named block per physical clause. In the fusion example, four scenarios check three timing requirements each. They compare the brake request with the TTC threshold, measure the warning lead and check both brake onset and deceleration. The generated actuator requirement allows 150 ms for onset and 350 ms to reach 8 m/s², both measured from the request. The simulation uses the slowest pressure buildup that these limits allow. A collision-free run can still fail an individual requirement and block approval.
+
+The limiting sensor range and latency are model inputs. Each sensor needs independent measurements, and the fusion update rate needs a timestamped stream. The verifier also repeats the suite with fused data one update interval old and blocks a rate that is too slow for the braking threshold. In the example, 20 Hz passes this repeat with only 4 cm left in the 80 km/h case. These three example requirements remain marked untested. The exports record the verdict for each requirement version. Human approval covers the wording.
+
 ### Perception, replay and simulation
 
 ```mermaid
@@ -70,7 +76,7 @@ flowchart TD
 
 1. The [upload route](backend/app/api/routes.py) checks parameters, extension, size, container signature and a decoded image. [PyAV](backend/app/vision/frames.py) uses presentation timestamps relative to the first frame. A nominal frame stride determines which images reach the detector. On variable-rate sources the time between samples varies. Missing or non-increasing timestamps fail explicitly.
 2. [YOLOX](backend/app/vision/detector.py) fits BGR pixels onto a padded canvas, runs float32 inference on CPU, decodes boxes, filters road classes and applies class-specific nonmaximum suppression. The analysis records model SHA-256, runtime and settings. [Tracking](backend/app/vision/tracking.py) uses same-class overlap and bounded centre prediction. Occlusion can break an identity.
-3. The [analyzer](backend/app/vision/analyzer.py) estimates distance from apparent width and horizontal field of view. It fits recent distances on the same lead track to estimate closure. The [controller](backend/app/vision/controller.py) consumes distinct delayed readings. A lead change or missing reading resets confirmation. The request and simulated actuation can occur on different ticks.
+3. The [analyzer](backend/app/vision/analyzer.py) estimates distance from apparent width and horizontal field of view. Supply horizontal focal length and the matching decoded image width in pixels when known. Otherwise the analysis labels the field of view as assumed. The recorded 90° and 120° distance factors show sensitivity to this choice for the same box and object width. They give no statistical confidence interval. The analyzer fits recent distances on the same lead track to estimate closure. The [controller](backend/app/vision/controller.py) consumes distinct delayed readings. A lead change or missing reading resets confirmation. The request and simulated actuation can occur on different ticks.
 4. [Event logic](backend/app/vision/events.py) retains the interval, track, source frames, anchor, uncertainty and candidate assessments. Eligible events automatically run the [solver](backend/app/judge/aeb_sim.py) using an estimated gap and a constant target speed. The saved case includes its scenario, metrics and baseline comparison. Extra assumed closure affects replay only.
 5. The [renderer](backend/app/vision/render.py) decodes the source again and checks frame indices and timing before encoding a silent H.264 MP4. It verifies packet timestamps and durations. Source and output retrieval check available digests. Playback supports HTTP range requests.
 
@@ -78,7 +84,7 @@ flowchart TD
 
 For evidence-linked work, **open a pending AEB revision before uploading**. Keep its simulation parameters selected. An unlinked upload cannot be retroactively attributed to that revision.
 
-- Expand an event and choose **Review event**. Select an associated requirement when available. The proposed rationale uses that observation and explains the uncertainty. **Add note to editable draft** inserts it locally. **Improve manually** opens the general editor. Neither action publishes a change.
+- Expand an event and choose **Review event**. Select an associated requirement when available. The proposed rationale uses that observation and explains the uncertainty. **Add note to editable draft** inserts it locally and keeps the event and requirement linked through reload. The server checks new citation identifiers against the attached evidence. **Improve manually** opens the general editor. Neither action publishes a change.
 - **Request changes** holds the current revision. **Reject and send back to the agent** asks for a redraft. Both require a reason. Saving edits creates a new version and reruns checks. **Approve revision** is a separate action and is unavailable while editing or blocked. Wait for the durable outcome.
 - [SQLite history](backend/app/engineering.py) checks the current gate and [resolves selected video evidence](backend/app/vision/history.py) in the review transaction. A snapshot preserves the event, track, supporting observations, linked UID/version, parameters and simulation. The edited revision references its source decision. Earlier footage remains evidence for the original revision.
 - In **Traceability**, expand the input and resulting revisions. Download history JSON and the separate source, analysis and processed artifacts. The manifest identifies the exact analysis bytes and available media hashes. Missing historical provenance remains explicitly unavailable. Tab-local drafts are temporary. The reviewer token field is never saved with the draft.
@@ -169,9 +175,9 @@ Set-Location ..\frontend
 npm.cmd run build
 ```
 
-The local P0.6 suite passed **410 tests with no skips**. TypeScript and the production build passed with a Vite chunk-size warning. The [Chrome regression](backend/scripts/check_review_output.py) also needs clip 00208 and the optional browser harness. See the [verification record](docs/p06-verification.md) for exact commands and results.
+On 31 December 2026 the local suite passed **449 tests with no skips**. The original P0.6 suite had 410. TypeScript and the production build passed with a Vite chunk-size warning. The [Chrome regression](backend/scripts/check_review_output.py) requires Chrome and the optional Playwright harness. Use `--without-media` for review and exports alone. The full check also uses two local recordings and Tiny weights in an isolated store. See the [verification record](docs/p06-verification.md) for exact commands and results.
 
-[Base branch CI](https://github.com/essabriabdelghani/adas-forge/actions/runs/52736603959) passed with 358 tests and 43 skips. The uncommitted work has no remote CI run. Compose configuration and static deployment checks passed. The Docker Linux engine was unavailable, so runtime deployment remains unverified. See the [operations guide](docs/production-quality.md) for recovery and Compose checks.
+[Base branch CI](https://github.com/essabriabdelghani/adas-forge/actions/runs/52736603959) passed with 358 tests and 43 skips. The [P0.6 feature branch run](https://github.com/essabriabdelghani/adas-forge/actions/runs/52880285074) for `5dc7911` passed with 367 backend tests and 43 skips. These historical runs predate the stricter validation rules and the browser and Compose restart jobs. Compose configuration and static deployment checks passed. The Docker Linux engine was unavailable, so runtime deployment remains unverified. See the [operations guide](docs/production-quality.md) for recovery and Compose checks.
 
 ## Limits and next work
 

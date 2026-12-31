@@ -1,5 +1,7 @@
 # ADAS-Forge: Video replay (real footage)
 
+> Historical note for an early zip delivery. See the [README](README.md) for current instructions.
+
 Extract over your `adas-forge` project (steps 5-8 and the UI redesign must already be applied), accept replacing files.
 
 1) Backend dependencies (new: opencv, onnxruntime, numpy, python-multipart):

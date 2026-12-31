@@ -18,6 +18,13 @@ Each item has exactly the following six fields.
 - "verification" is one of the strings test, simulation, analysis or inspection.
 - "rationale" is a nonempty string explaining the proposed requirement.
 Cover EVERY sensor, controller and actuator block across the array.
+For AEB, use these supported clauses with exact block labels and project-specific values.
+The <sensor> shall detect a stationary vehicle at a range of at least 80 m with an end-to-end latency of at most 100 ms.
+The <fusion> shall output a fused object list at a rate of at least 20 Hz.
+The <AEB controller> shall request emergency braking when the time-to-collision is below 1.6 s and the closing speed is positive.
+The <actuator> shall begin braking within 150 ms and achieve a deceleration of at least 8 m/s² within 350 ms after receiving a braking request.
+The <HMI> shall warn the driver at least 0.8 s before the emergency braking request.
+Use simulation for request, actuator and warning. Sensor and fusion need separate physical tests.
 Apply the PROCEDURAL RULES and learn from the PAST REVIEWS provided. Fix every JUDGE ERROR listed.
 If a VERIFICATION FAILED message is given, apply the simulator's suggested correction to the draft."""
 

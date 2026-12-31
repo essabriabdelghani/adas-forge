@@ -9,7 +9,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 from app.executions import ExecutionLog, SCHEMA as EXECUTION_SCHEMA
-from app.vision.history import VideoHistory, SCHEMA as VIDEO_SCHEMA
+from app.vision.history import VideoHistory, check_citations, SCHEMA as VIDEO_SCHEMA
 from app.domain.revisions import changes
 from app.domain.simulation import SimResult
 from app.observability import event
@@ -166,6 +166,7 @@ class EngineeringStore(ExecutionLog, VideoHistory):
             current = db.execute("SELECT snapshot FROM runs WHERE id=?", (rid,)).fetchone()
             snapshot = json.loads(current["snapshot"])
             reviewed = snapshot.get("evidence_ids", {})
+            check_citations(snapshot, decision)
             if reviewed.get("gate") != decision["gate_id"]:
                 raise RunConflict("The reviewed evidence changed. Reload the run.")
             if selection := decision.get("video"):

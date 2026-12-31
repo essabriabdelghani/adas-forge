@@ -41,9 +41,9 @@ def _draft(ctx: dict) -> list[dict]:
                 add(f"The {name} shall not request emergency braking when no obstacle is confirmed in the ego path for at least 3 consecutive cycles.", b["id"], "C", "simulation", "Covers false activation (learned from past reviews).")
             first_controller = False
         elif k == "actuator":
-            add(f"The {name} shall achieve a deceleration of at least 8 m/s² within 150 ms after receiving a braking request.", b["id"], "C", "test", "Actuation delay is part of the stopping distance.")
+            add(f"The {name} shall begin braking within 150 ms and achieve a deceleration of at least 8 m/s² within 350 ms after receiving a braking request.", b["id"], "C", "simulation", "Both limits run from the request. The model allows 200 ms for pressure buildup.")
         elif k == "hmi":
-            add(f"The {name} shall warn the driver at least 0.8 s before the emergency braking request.", b["id"], "A", "test", "Gives the driver a chance to react first.")
+            add(f"The {name} shall warn the driver at least 0.8 s before the emergency braking request.", b["id"], "A", "simulation", "Gives the driver a chance to react first.")
     for observation in ctx.get("observations", []):
         for req in reqs:
             if "time-to-collision" in req["text"]:

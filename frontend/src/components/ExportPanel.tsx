@@ -18,9 +18,14 @@ export function ExportPanel({ runId, version }: { runId: string | null; version:
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
+    let active = true
+    setText({ sysml: '', trace: '' })
     if (!runId) return
     setErr(null)
-    Promise.all([api.exportText(runId, 'sysml'), api.exportText(runId, 'trace')]).then(([sysml, trace]) => setText({ sysml, trace })).catch((e) => setErr(e.message))
+    Promise.all([api.exportText(runId, 'sysml'), api.exportText(runId, 'trace')]).then(([sysml, trace]) => {
+      if (active) setText({ sysml, trace })
+    }).catch((e) => { if (active) setErr(e.message) })
+    return () => { active = false }
   }, [runId, version])
 
   const download = () => {
@@ -50,6 +55,7 @@ export function ExportPanel({ runId, version }: { runId: string | null; version:
           )
         })}
       </div>
+      <p className="text-sm text-graphite">Satisfaction links describe design allocation. File comments record individual model verdicts and untested requirements. Validate SysML syntax in the receiving tool.</p>
       {err && <p className="rounded-xl border border-fail/40 bg-failsoft p-3 text-sm text-fail">{err}</p>}
       {kind === 'trace' && text.trace && (
         <section className="sheet overflow-hidden">

@@ -41,8 +41,9 @@ def approval_blockers(issues: list[dict], report: dict | None, profile: str) -> 
             blocked.append("Resolve the failed AEB scenarios before approval.")
         if report["assumed"]:
             blocked.append("Supply the missing simulation parameters before approval.")
-        if any(v["status"] == "failed" for v in report["verdicts"]):
-            blocked.append("Resolve failed requirement tests before approval.")
+        for verdict in report["verdicts"]:
+            if verdict["status"] == "failed":
+                blocked.append(f"{verdict['req_id']} needs correction. {verdict['detail']}")
         if any(v["status"] == "incomplete" for v in report["verdicts"]):
             blocked.append("Some timing tests lack observable results for the full suite.")
     return blocked

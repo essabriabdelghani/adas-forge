@@ -11,7 +11,7 @@ import { selectionKey } from '../components/ReviewVideos'
 import type { Run, View } from '../lib/nav'
 import type { Health, AebState, VideoFrame, VideoParams, VideoResult, DetectorName, VideoRecord, NexarClip } from '../types'
 
-const DEFAULT_AEB = { ttc_threshold_s: 1.6, sensor_latency_s: 0.1, actuation_delay_s: 0.15, brake_decel_mps2: 8 }
+const DEFAULT_AEB = { sensor_range_m: 200, ttc_threshold_s: 1.6, sensor_latency_s: 0.1, actuation_delay_s: 0.15, pressure_rise_s: 0.2, brake_decel_mps2: 8 }
 const COLOR: Record<AebState, string> = { clear: '#3DD6A0', warning: '#F2A516', braking: '#FF5A47' }
 const LABEL: Record<AebState, string> = { clear: 'Replay · clear', warning: 'Replay · warning', braking: 'Replay · braking' }
 const estimateTtc = (s: number) => s >= 30 ? '≥30 s' : `${s.toFixed(1)} s`
@@ -173,6 +173,12 @@ export function VideoPage({ run, health, go }: { run: Run; health: Health | null
   const [useVerified, setUseVerified] = useState(true)
   const [file, setFile] = useState<File | null>(null)
   const [ego, setEgo] = useState(50), [fov, setFov] = useState(90), [offset, setOffset] = useState(0)
+  const [intrinsics, setIntrinsics] = useState(false)
+  const [width, setWidth] = useState('')
+  const [fx, setFx] = useState('')
+  const angle = intrinsics ? Math.atan(Number(width) / (2 * Number(fx))) * 360 / Math.PI : fov
+  const badGeometry = !(angle >= 40 && angle <= 160) || (intrinsics &&
+    (!(Number(fx) > 0) || !Number.isInteger(Number(width)) || +width < 16 || +width > 16384))
   const [lane, setLane] = useState<'ego' | 'any'>('ego'), [detector, setDetector] = useState<DetectorName>('yolox_tiny')
   const { videoId, current, result, selectVideo, pending, pollError, failure } = useVideo()
   const [error, setError] = useState<string | null>(null)
@@ -197,14 +203,15 @@ export function VideoPage({ run, health, go }: { run: Run; health: Health | null
   }, [result?.status, result?.id])
 
   const start = async () => {
-    if ((!file && !clip) || busy) return
+    if ((!file && !clip) || busy || badGeometry) return
     if (file && health && file.size > health.video_max_mb * 1048576) {
       setError(`Video too large. Limit ${health.video_max_mb} MB.`)
       return
     }
     setSubmitting(true)
     setError(null)
-    const p: VideoParams = { ego_speed_kph: ego, fov_deg: fov, lane_mode: lane, quality: 'fast', detector,
+    const p: VideoParams = { ego_speed_kph: ego, fov_deg: angle, lane_mode: lane, quality: 'fast', detector,
+      ...(intrinsics ? { calibration_width_px: +width, focal_length_px: +fx } : {}),
       closing_offset_kph: offset, sample_fps: fps, confidence, confirm_frames: confirm, ...aeb,
       ...(snap && verified && useVerified ? { run_id: snap.id, revision: snap.revision } : {}) }
     try { selectVideo((await (clip ? api.analyzeNexar(clip, p) : api.uploadVideo(file!, p))).video_id) }
@@ -263,13 +270,21 @@ export function VideoPage({ run, health, go }: { run: Run; health: Health | null
             </label>}
             <div className="grid gap-3 sm:grid-cols-3">
               <label className="text-sm"><span className="mb-1 block font-semibold">Ego speed (km/h)</span><input type="number" min={5} max={160} value={ego} onChange={(e) => setEgo(Number(e.target.value))} className="w-full" /></label>
-              <label className="text-sm"><span className="mb-1 block font-semibold">Camera field of view (°)</span><input type="number" min={40} max={160} value={fov} onChange={(e) => setFov(Number(e.target.value))} className="w-full" /></label>
+              <label className="text-sm"><span className="mb-1 block font-semibold">Camera field of view (°)</span><input type="number" min={40} max={160} step="any" disabled={intrinsics} value={intrinsics ? (badGeometry ? '' : +angle.toFixed(3)) : fov} onChange={(e) => setFov(Number(e.target.value))} className="w-full" /></label>
               <label className="text-sm"><span className="mb-1 block font-semibold">What-if: extra speed (km/h)</span><input type="number" min={0} max={80} value={offset} onChange={(e) => setOffset(Number(e.target.value))} className="w-full" /></label>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="text-sm"><span className="mb-1 block font-semibold">Which vehicle to follow</span>
                 <Segmented<'ego' | 'any'> label="Lane" value={lane} onChange={setLane} options={[{ value: 'ego', label: 'My lane only' }, { value: 'any', label: 'Nearest ahead' }]} /></div>
             </div>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={intrinsics}
+              onChange={e => setIntrinsics(e.target.checked)} />Supply camera intrinsics for this video</label>
+            {intrinsics && <div className="grid gap-2 text-sm sm:grid-cols-2">
+              <label>Image width (px)<input className="w-full" type="number" min={16} value={width} onChange={e => setWidth(e.target.value)} /></label>
+              <label>Horizontal focal length (px)<input className="w-full" type="number" min={0} step="any" value={fx} onChange={e => setFx(e.target.value)} /></label>
+            </div>}
+            <p className="text-xs text-graphite">{intrinsics ? 'Use the same lens, resolution and crop as the decoded video. Width is checked on decode.' : 'Field of view is assumed. A wider angle reduces the estimated distance for the same image box.'} Object width and ego speed remain assumptions.</p>
+            {badGeometry && <p role="alert">Check the camera inputs. Horizontal field of view must be between 40° and 160°.</p>}
             <DetectorPicker value={detector} onChange={setDetector} />
             <div className="grid gap-3 text-sm sm:grid-cols-3">
               <label>Samples/s<input className="mt-1 w-full" type="number" min={1} max={30} value={fps} onChange={e => setFps(+e.target.value)} /></label>
@@ -285,10 +300,11 @@ export function VideoPage({ run, health, go }: { run: Run; health: Health | null
               </div>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 <span className="chip">TTC threshold {aeb.ttc_threshold_s} s</span><span className="chip">latency {aeb.sensor_latency_s} s</span>
+                <span className="chip">solver range {aeb.sensor_range_m} m</span>
                 <span className="chip">actuation {aeb.actuation_delay_s} s</span><span className="chip">decel {aeb.brake_decel_mps2} m/s²</span>
               </div>
             </div>
-            <button className="btn-primary w-full" disabled={(!file && !clip) || busy} onClick={start}>{busy ? 'Analysing…' : <>Analyse the video <Icon name="play" /></>}</button>
+            <button className="btn-primary w-full" disabled={(!file && !clip) || busy || badGeometry} onClick={start}>{busy ? 'Analysing…' : <>Analyse the video <Icon name="play" /></>}</button>
             {busy && <p role="status" className="text-sm">
               {submitting ? (file ? 'Uploading and checking video…' : 'Opening clip…') :
                 current?.processing.phase === 'render' ? 'Encoding processed MP4…' : 'Analyzing video…'}

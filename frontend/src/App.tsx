@@ -76,7 +76,7 @@ const STATUS: Record<RunStatus, { text: string; cls: string; dot: string }> = {
 export default function App() {
   const [view, setView] = useState<View>('overview')
   const [source, setSource] = useState('')
-  const [policy, setPolicy] = useState<Policy>('conditional')
+  const [policy, setPolicy] = useState<Policy>()
   const [scenario, setScenario] = useState<Partial<Scenario>>(DEFAULT_SCENARIO)
   const [health, setHealth] = useState<Health | null>(null)
   const run = useRun()
@@ -119,7 +119,7 @@ export default function App() {
       if (!e) { setView('diagram'); return }
       setSource(e.source)
       setView('agents')
-      await run.start(e.source, e.title, policy)
+      await run.start(e.source, e.title, policy ?? health?.hitl_policy ?? 'always')
     } catch { setView('diagram') }
   }
 
@@ -188,7 +188,7 @@ export default function App() {
           {page && <PageHeader eyebrow={page.eyebrow} icon={page.icon} title={page.title} subtitle={page.subtitle} guide={page.guide} />}
 
           {view === 'overview' && <OverviewPage run={run} go={setView} health={health} onDemo={launchDemo} busy={busy} />}
-          {view === 'diagram' && <DiagramPage source={source} setSource={setSource} policy={policy} setPolicy={setPolicy} busy={busy} onRun={(t) => run.start(source, t, policy)} />}
+          {view === 'diagram' && <DiagramPage source={source} setSource={setSource} policy={policy ?? health?.hitl_policy ?? 'always'} setPolicy={setPolicy} busy={busy} onRun={(t) => run.start(source, t, policy ?? health?.hitl_policy ?? 'always')} />}
           {view === 'agents' && <AgentsPage run={run} go={setView} />}
           {view === 'review' && <ReviewPage run={run} go={setView} tokenRequired={health?.review_token_required} />}
           {view === 'verify' && <VerifyPage run={run} scenario={scenario} setScenario={setScenario} />}

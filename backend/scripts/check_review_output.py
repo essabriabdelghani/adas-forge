@@ -28,11 +28,17 @@ from app.vision.analyzer import video_digest
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--keep-outputs", action="store_true", help="Keep MP4 and evidence in a fresh local folder")
+    parser.add_argument("--without-media", action="store_true",
+                        help="Run the review and export checks without private media or model weights")
     args = parser.parse_args()
+    if args.without_media and args.keep_outputs:
+        parser.error("No media to keep in the review-only check.")
     clips = [ROOT / f"data/nexar/collision/{key}.mp4" for key in ("00208", "00171")]
     weights = ROOT / "data/models/yolox_tiny.onnx"
     frontend = ROOT.parent / "frontend"
-    for path in (*clips, weights, frontend / "dist/index.html"):
+    if args.without_media:
+        clips = []
+    for path in ([*clips, weights] if clips else []) + [frontend / "dist/index.html"]:
         if not path.is_file():
             raise FileNotFoundError(path)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, socket.socket() as sock:
@@ -70,7 +76,9 @@ def main():
                            env=env, cwd=tmp, check=True, timeout=360)
             history = container.runs.history.history(rid)
             reviews = [r for rev in history["revisions"] for r in rev["reviews"]]
-            assert [r["outcome"] for r in reviews] == ["edited", "rejected", "changes_requested", "edited", "approved"]
+            expected = ["edited", "rejected", "changes_requested", "edited", "approved"] if clips else [
+                "edited", "rejected", "approved"]
+            assert [r["outcome"] for r in reviews] == expected
             assert history["snapshot"]["status"] == "completed"
             assert reviews[0]["request"]["save_as_rule"]
             assert len(container.memory.list("procedural")) == 1
@@ -82,6 +90,9 @@ def main():
                 assert result.model_info["version"] == video_digest(weights)
                 assert result.validation["braking_onsets_s"]
                 assert result.revision_ref["revision"] == reviews[-2]["revision"]
+            if not clips:
+                print("Verified review-only browser checks, persisted decisions and memory.")
+                return
             withheld = outputs["00208.mp4"]
             assert withheld.summary.what_if is None and withheld.events
             assert all("Anchor box misses image centre" in e.simulation_note for e in withheld.events)
