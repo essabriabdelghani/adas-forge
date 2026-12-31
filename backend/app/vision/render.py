@@ -126,9 +126,10 @@ def render(path: Path, target: Path, result: VideoResult, progress) -> dict:
 
     with av.open(str(target)) as check:
         video = check.streams.video[0]
-        actual = [round(packet.pts * packet.time_base / CLOCK)
-                  for packet in check.demux(video) if packet.pts is not None]
-        if actual != timestamps or video.codec_context.name != "h264":
-            raise ValueError("Encoded frame timestamps do not match the analysis.")
+        actual = [(round(p.pts * p.time_base / CLOCK), round(p.duration * p.time_base / CLOCK))
+                  for p in check.demux(video) if p.pts is not None]
+        if actual != list(durations.items()) or video.codec_context.name != "h264":
+            raise ValueError("Encoded frame timestamps or durations do not match the analysis.")
         return {"codec": "h264", "frames": len(actual), "width": video.width, "height": video.height,
+                "duration_s": float(end * CLOCK),
                 "audio": False, "bytes": target.stat().st_size, "clock": "sample timestamps, microseconds"}

@@ -22,13 +22,13 @@ def good_set(ttc="2.4"):
         req(2, "The Sensor Fusion shall output the object list within 20 ms after the radar message.", ["FUS"]),
         req(3, f"The AEB Controller shall request braking when the time-to-collision is below {ttc} s.", ["AEB"]).model_copy(
             update={"verification": "simulation"}),
-        req(4, "The Brake Actuator shall achieve a deceleration of at least 8 m/s² within 150 ms of a request.", ["BRK"]),
+        req(4, "The Brake Actuator shall begin braking within 150 ms and achieve a deceleration of at least 8 m/s² within 350 ms after receiving a braking request.", ["BRK"]),
         req(5, "The Driver Warning shall warn the driver at least 0.8 s before braking.", ["HMI"]),
     ]
 
 
 def test_extractor_takes_worst_case():
-    ex = extract_worst_case(good_set() + [req(6, "The Brake Actuator shall achieve a deceleration of at least 5 m/s² within 200 ms.", ["BRK"])], MODEL)
+    ex = extract_worst_case(good_set() + [req(6, "The Brake Actuator shall begin braking within 200 ms and achieve a deceleration of at least 5 m/s² within 400 ms after receiving a braking request.", ["BRK"])], MODEL)
     assert ex.params["ttc_threshold_s"] == 2.4
     assert ex.params["brake_decel_mps2"] == 5          # le plus faible autorisé
     assert ex.params["actuation_delay_s"] == 0.2       # le plus long autorisé

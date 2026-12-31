@@ -22,6 +22,18 @@ def edit_ttc(snap, value):
     return decision(snap, "edit", requirements=rows)
 
 
+def test_early_trigger_cannot_win_approval_with_insufficient_warning(container):
+    runs = container.runs
+    rid = runs.start(AEB)
+    first = wait_status(runs, rid, "waiting_review", 30)
+    runs.review(rid, edit_ttc(first, "2.4"))
+    blocked = wait_status(runs, rid, "waiting_review", 30)
+    assert blocked["verification"]["all_passed"]
+    assert any("Warning lead" in b and "ccrs-80" in b for b in blocked["blockers"])
+    with pytest.raises(RunConflict):
+        runs.review(rid, decision(blocked))
+
+
 def test_edit_must_be_rechecked_and_separately_approved(container):
     runs = container.runs
     rid = runs.start(AEB, "AEB")
@@ -35,7 +47,7 @@ def test_edit_must_be_rechecked_and_separately_approved(container):
     assert not failed["trace"] and not any(e["type"] == "run_completed" for e in container.bus.get(rid))
     with pytest.raises(RunConflict):
         runs.review(rid, decision(failed))
-    runs.review(rid, edit_ttc(failed, "2.4"))
+    runs.review(rid, edit_ttc(failed, "2.2"))
     fixed = wait_status(runs, rid, "waiting_review")
     assert not fixed["blockers"] and fixed["verification"]["all_passed"]
     with pytest.raises(RunConflict):
@@ -193,10 +205,10 @@ def test_request_changes_holds_draft_across_restart_until_an_actual_edit(tmp_pat
     with pytest.raises(RunConflict):
         service.review(rid, decision(held))
     with pytest.raises(RunConflict):
-        service.review(rid, edit_ttc(first, "2.4"))
+        service.review(rid, edit_ttc(first, "2.2"))
     with pytest.raises(ValueError, match="at least one"):
         service.review(rid, decision(held, "edit", requirements=held["requirements"]))
-    service.review(rid, edit_ttc(held, "2.4"))
+    service.review(rid, edit_ttc(held, "2.2"))
     changed = wait_status(service, rid, "waiting_review", 30)
     assert changed["revision"] == first["revision"] + 1 and not changed.get("approval")
     assert not changed["blockers"] and changed["evidence_ids"]["verification"] != held["evidence_ids"]["verification"]

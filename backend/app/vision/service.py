@@ -16,17 +16,14 @@ from app.observability import event
 from app.workers import Workers, admitted, spawn
 from app.datasets import DatasetError
 from app.engineering import EngineeringStore, RunConflict
+from app.vision.aeb_video import AebVideos
 from app.vision.analyzer import analyze_video, video_digest
 from app.vision.detector import Detector, YoloxDetector, ensure_model
 from app.vision.frames import ALLOWED
 from app.vision.provenance import attach_revision, nexar_index, revision_context
 from app.vision.registry import DETECTORS, resolve
 from app.vision.render import render
-from app.vision.schemas import VideoParams, VideoResult
-
-
-class VideoNotFound(KeyError):
-    pass
+from app.vision.schemas import VideoNotFound, VideoParams, VideoResult
 
 
 class VideoService:
@@ -39,6 +36,7 @@ class VideoService:
         self.data = Path(settings.dataset_dir or settings.data_dir)
         self.history = history or EngineeringStore(Path(settings.data_dir) / "engineering.db")
         self._slots = threading.BoundedSemaphore(2)
+        self.aeb = AebVideos(self)
 
     def model_path(self, name: str) -> Path:
         filename = DETECTORS[name]["file"]

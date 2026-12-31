@@ -20,7 +20,7 @@ const FLOW: { n: number; title: string; text: string; who: Role; icon: IconName;
 const PRINCIPLES: { icon: IconName; title: string; text: string; role: Role }[] = [
   { icon: 'scale', title: 'The LLM never judges itself', text: 'Deterministic checks evaluate each draft. Validation and simulation can request corrections.', role: 'code' },
   { icon: 'lock', title: 'A real human gate', text: 'The run truly pauses (LangGraph interrupt + checkpoint). Every approval requires a named reviewer.', role: 'human' },
-  { icon: 'brain', title: 'Memory that learns from you', text: 'Your rules, past decisions and standards notes are recalled on every run. Teach it once, it applies forever.', role: 'memory' },
+  { icon: 'brain', title: 'Review memory', text: 'The writer can use relevant saved rules, past decisions and standards notes. Recall depends on the current diagram and feedback.', role: 'memory' },
 ]
 
 const STACK: { title: string; icon: IconName; items: string[]; role: Role }[] = [
@@ -57,7 +57,7 @@ export function OverviewPage({ run, go, health, onDemo, busy }: { run: Run; go: 
             </div>
             <div className="mt-6 flex flex-wrap gap-2 text-xs">
               <span className="pill border border-cockpit-line bg-white/5 text-cockpit-text"><Icon name="sparkles" className="h-3.5 w-3.5 text-ai-glow" />{health?.llm ?? 'API offline'}</span>
-              <span className="pill border border-cockpit-line bg-white/5 text-cockpit-text"><Icon name="lock" className="h-3.5 w-3.5 text-radar" />Runs fully offline</span>
+              <span className="pill border border-cockpit-line bg-white/5 text-cockpit-text"><Icon name="lock" className="h-3.5 w-3.5 text-radar" />{health?.llm === 'mock (offline)' ? 'Offline writer' : 'Check provider settings'}</span>
               <span className="pill border border-cockpit-line bg-white/5 text-cockpit-text"><Icon name="clock" className="h-3.5 w-3.5 text-signal" />3-minute demo</span>
             </div>
           </div>

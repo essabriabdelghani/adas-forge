@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { draftKey, readDraft } from '../lib/reviewDraft'
 import { ASIL_COLOR } from '../lib/agents'
-import type { Asil, Decision, Issue, ReqVerdict, Requirement, SystemModel, WorstCase } from '../types'
+import type { VideoSelection, Asil, Decision, Issue, ReqVerdict, Requirement, SystemModel, WorstCase } from '../types'
 import { Issues } from './Issues'
+import { ReviewVideos, useReviewVideos } from './ReviewVideos'
 import { Icon } from './ui/Icon'
 import { Segmented } from './ui/Segmented'
 import { Term } from './ui/Term'
@@ -15,6 +17,7 @@ const VERDICT = {
 }
 
 interface Props {
+  runId: string
   gateId: number; revision: number; blockers: string[]
   model?: SystemModel; requirements: Requirement[]; issues: Issue[]; reasons: string[]; verdicts: ReqVerdict[]
   adversary: WorstCase[]; onDecide: (d: Decision, token?: string) => void
@@ -22,25 +25,52 @@ interface Props {
 }
 
 /** Espace de relecture : les exigences à gauche, la décision toujours visible à droite. */
-export function ReviewWorkspace({ gateId, revision, blockers, model, requirements, issues, reasons, verdicts, adversary, onDecide, submitting, error, tokenRequired }: Props) {
-  const [editing, setEditing] = useState(false)
+export function ReviewWorkspace({ runId, gateId, revision, blockers, model, requirements, issues, reasons, verdicts, adversary, onDecide, submitting, error, tokenRequired }: Props) {
+  const evidence = useReviewVideos(runId, revision)
+  const key = draftKey(runId, gateId)
+  const [saved] = useState(() => readDraft(key))
+  const [citation, setCitation] = useState<VideoSelection | undefined>(saved?.citation)
+  const [editing, setEditing] = useState(saved?.editing ?? false)
   const [token, setToken] = useState('')
-  const [draft, setDraft] = useState<Requirement[]>(requirements)
+  const [draft, setDraft] = useState<Requirement[]>(saved?.draft ?? requirements)
   const [reviewer, setReviewer] = useState('')
-  const [feedback, setFeedback] = useState('')
-  const [asRule, setAsRule] = useState(false)
+  const [feedback, setFeedback] = useState(saved?.feedback ?? '')
+  const [asRule, setAsRule] = useState(saved?.asRule ?? false)
+  const [storageError, setStorageError] = useState(false)
+  useEffect(() => {
+    try {
+      if (editing || feedback || asRule) sessionStorage.setItem(key, JSON.stringify({ draft, editing, feedback, asRule, citation }))
+      else sessionStorage.removeItem(key)
+      setStorageError(false)
+    } catch { setStorageError(true) }
+  }, [key, draft, editing, feedback, asRule, citation])
   const changed = useMemo(() => JSON.stringify(draft) !== JSON.stringify(requirements), [draft, requirements])
   const keyOf = (r: Requirement) => r.uid ?? r.id
   const patch = (id: string, p: Partial<Requirement>) => setDraft((d) => d.map((r) => (keyOf(r) === id ? { ...r, ...p } : r)))
   const toggleBlock = (r: Requirement, bid: string) => patch(keyOf(r), { block_ids: r.block_ids.includes(bid) ? r.block_ids.filter((b) => b !== bid) : [...r.block_ids, bid] })
   const addReq = () => setDraft((d) => [...d, { id: `REQ-${String(Math.max(0, ...[...requirements, ...d].map((q) => Number(q.id.match(/^REQ-(\d+)$/)?.[1] ?? 0))) + 1).padStart(3, '0')}`, text: 'The system shall ', block_ids: [], asil: 'QM', verification: 'test', rationale: '', status: 'draft' }])
   const missing = draft.find(r => !r.text.trim() || r.text.trim() === 'The system shall')
-  const problem = !draft.length ? 'Keep at least one requirement.'
+  const bound = citation && draft.find(r => r.uid === citation.requirement_uid)
+  const linked = citation && evidence.selection &&
+    citation.video_id === evidence.selection.video_id && citation.event_id === evidence.selection.event_id &&
+    citation.requirement_uid === evidence.selection.requirement_uid &&
+    citation.requirement_version === evidence.selection.requirement_version
+  const problem = citation && !linked ? 'Restore the evidence used by this draft or cancel edits.'
+    : citation && !bound?.rationale.includes(`Review evidence ${citation.video_id}/${citation.event_id}`) ? 'Restore the citation or release the note before saving.'
+    : !draft.length ? 'Keep at least one requirement.'
     : missing ? `Complete the text of ${missing.id}.`
+    : evidence.link && !draft.some(r => r.uid === evidence.link?.uid) ? 'Detach evidence before removing its requirement.'
     : !changed ? 'Change at least one requirement to save an improvement.' : ''
-  const invalid = submitting || !reviewer.trim() || (tokenRequired && !token) || (asRule && !feedback.trim())
+  const incomplete = !!evidence.vid && !evidence.selection
+  const invalid = incomplete || submitting || !reviewer.trim() || (tokenRequired && !token) || (asRule && !feedback.trim())
   const submit = (decision: Decision) => onDecide(decision, token || undefined)
-  const review = { reviewer: reviewer.trim(), gate_id: gateId, revision, feedback: feedback.trim() || undefined, save_as_rule: asRule }
+  const review = { reviewer: reviewer.trim(), gate_id: gateId, revision, feedback: feedback.trim() || undefined, save_as_rule: asRule, video: evidence.selection }
+  const target = evidence.link && draft.find(r => r.uid === evidence.link?.uid)
+  const addNote = !citation && target?.uid && !target.rationale.includes(evidence.note) ? () => {
+    setCitation(evidence.selection)
+    patch(keyOf(target), { rationale: [target.rationale, evidence.note].filter(Boolean).join('\n') })
+    setEditing(true)
+  } : undefined
 
   // At-a-glance summary (presentation only).
   const asilCount = ASILS.map((a) => ({ a, n: draft.filter((r) => r.asil === a).length }))
@@ -50,6 +80,18 @@ export function ReviewWorkspace({ gateId, revision, blockers, model, requirement
   const edits = draft.filter((r) => JSON.stringify(r) !== JSON.stringify(original(keyOf(r)))).length + requirements.filter((r) => !draft.some((d) => keyOf(d) === keyOf(r))).length
 
   return (
+    <>
+    {storageError ? <p role="alert" className="mb-3 text-fail">Local draft storage failed. Keep this page open until you submit.</p>
+      : (editing || feedback) && <p className="mb-3 rounded-lg bg-signalsoft p-3 text-sm">
+        {saved ? 'Restored local draft. ' : ''}Unsubmitted changes stay in this tab for this review gate. They have no approval status.
+      </p>}
+    {citation && <div className="mb-3 break-words rounded-lg bg-code-soft p-3 text-sm">
+      <p>This draft cites {citation.video_id}/{citation.event_id} for {bound?.id}. Keep the same evidence until you save or remove the note.</p>
+      {!linked && <button className="btn-quiet" disabled={submitting} onClick={() => evidence.choose(citation)}>Restore cited evidence</button>}
+      <button className="btn-quiet" disabled={submitting || bound?.rationale.includes('Review evidence ' + citation.video_id + '/' + citation.event_id)}
+        onClick={() => setCitation(undefined)}>Release after deleting the citation</button>
+    </div>}
+    <ReviewVideos evidence={evidence} revision={revision} addNote={addNote} locked={submitting || !!linked} />
     <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_390px]">
       <div className="space-y-4">
         <div className="grid gap-3 rounded-xl border border-rule/80 bg-white p-4 shadow-card md:grid-cols-[auto_minmax(0,1fr)_auto]">
@@ -79,8 +121,8 @@ export function ReviewWorkspace({ gateId, revision, blockers, model, requirement
           <h2 className="flex items-center gap-2 font-display text-lg font-bold">Requirements {edits > 0 && <span className="pill bg-code-soft text-code">{edits} edited by you</span>}</h2>
           {editing ? <div className="flex flex-wrap gap-2">
             <button className="btn-quiet !py-1.5" disabled={submitting} onClick={addReq}><Icon name="plus" /> Add a requirement</button>
-            <button className="btn-quiet !py-1.5" disabled={submitting} onClick={() => { setDraft(requirements); setEditing(false) }}>Cancel edits</button>
-          </div> : <button className="btn-primary" disabled={submitting} onClick={() => setEditing(true)}>Improve</button>}
+            <button className="btn-quiet !py-1.5" disabled={submitting} onClick={() => { setDraft(requirements); setCitation(undefined); setEditing(false) }}>Cancel edits</button>
+          </div> : <button className="btn-primary" disabled={submitting} onClick={() => setEditing(true)}>Improve manually</button>}
         </div>
         {editing && <p className="rounded-lg bg-code-soft p-3 text-sm">Edit the cards below. Enter your name and save improvements in Your decision to run the checks again.</p>}
         <fieldset className="min-w-0" disabled={!editing || submitting}>
@@ -103,7 +145,7 @@ export function ReviewWorkspace({ gateId, revision, blockers, model, requirement
                         <Segmented<Asil> small label={`${r.id} ASIL`} value={r.asil} onChange={(a) => patch(keyOf(r), { asil: a })} colorOf={(a) => ASIL_COLOR[a]}
                           options={ASILS.map((a) => ({ value: a, label: a, title: ASIL_COLOR[a].label }))} />
                       </span>
-                      {editing && <button className="rounded-md p-1 text-graphite hover:bg-failsoft hover:text-fail" aria-label={`Remove ${r.id}`} onClick={() => setDraft((d) => d.filter((x) => keyOf(x) !== keyOf(r)))}><Icon name="x" /></button>}
+                      {editing && <button className="rounded-md p-1 text-graphite hover:bg-failsoft hover:text-fail" disabled={!!r.uid && (r.uid === citation?.requirement_uid || r.uid === evidence.link?.uid)} aria-label={`Remove ${r.id}`} onClick={() => setDraft((d) => d.filter((x) => keyOf(x) !== keyOf(r)))}><Icon name="x" /></button>}
                     </span>
                   </div>
                   {editing ? <textarea autoFocus={r === draft[0]} aria-label={`${r.id} text`} value={r.text} rows={2} className="w-full text-[15px] leading-snug" onChange={(e) => patch(keyOf(r), { text: e.target.value })} />
@@ -148,6 +190,10 @@ export function ReviewWorkspace({ gateId, revision, blockers, model, requirement
             Your decision <span className="ml-auto text-xs font-normal text-graphite">the run is paused</span>
           </h2>
           <fieldset disabled={submitting} className="min-w-0 space-y-4 p-5">
+            {incomplete ? <p className="text-fail">Complete the event selection or detach the video before deciding.</p>
+              : evidence.selection ? <p className="rounded-lg bg-code-soft p-2 text-sm">
+                Attaching {evidence.video?.filename} · {evidence.vid.slice(0, 8)} · {evidence.event?.id} at {evidence.event?.anchor_s.toFixed(3)} s · {evidence.link?.req_id ?? 'Context only'}
+              </p> : <p className="text-xs text-graphite">No video attached to this decision.</p>}
             <label className="block text-sm font-semibold">Reviewer name
               <input className="mt-1 w-full" value={reviewer} required maxLength={128} autoComplete="name" onChange={(e) => setReviewer(e.target.value)} />
             </label>
@@ -212,5 +258,6 @@ export function ReviewWorkspace({ gateId, revision, blockers, model, requirement
         </div>
       </aside>
     </div>
+    </>
   )
 }

@@ -56,9 +56,11 @@ def revision_context(history, params: VideoParams, dataset: dict | None = None):
 
 REASONS = {
     "ttc_threshold_s": "TTC trigger in the replay. Confirm target and timing with telemetry.",
+    "sensor_range_m": "Sensing range in the longitudinal model. No independent distance measurement.",
     "sensor_latency_s": "Sensing delay used in replay. The vehicle sensor clock is unavailable.",
     "brake_decel_mps2": "Deceleration input to the what-if. No measured acceleration.",
     "actuation_delay_s": "Actuation delay in replay. No recorded actuator response.",
+    "pressure_rise_s": "Brake pressure buildup in the what-if. No measured brake pressure.",
 }
 
 
@@ -72,7 +74,7 @@ def attach_revision(result: VideoResult, context: dict | None):
                         for r in result.validation.get("requests", []))
         for req in context["requirements"]:
             keys = [k for k, sources in context["sources"].items() if req["id"] in sources
-                    and k in REASONS and (k != "brake_decel_mps2" or event.simulation)
+                    and k in REASONS and (k not in ("brake_decel_mps2", "sensor_range_m", "pressure_rise_s") or event.simulation)
                     and (k != "actuation_delay_s" or event.simulation or triggered)]
             # Keep parameter provenance separate when a requirement's target is out of scope.
             if "stationary" in req["text"].lower() and event.scenario_id not in {"ccrs-30", "ccrs-50", "ccrs-80"}:

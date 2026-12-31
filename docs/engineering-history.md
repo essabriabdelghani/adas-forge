@@ -86,7 +86,11 @@ HTTP 200 acknowledges the request. Wait for a new stable snapshot to determine i
 
 ## Executed evidence
 
-The writing ruleset `requirements/v1` records a pass or failure at each executed scope. R000 checks the set. R001 checks identifier format, R002 uniqueness, R003 one normative shall, R004 each block reference, R005 nonempty allocation, R007 numeric presence and R009 vague wording. R008 checks each mandatory block for coverage. R007 and R009 are warnings. Numeric presence does not establish unit consistency.
+The writing ruleset `requirements/v2` records a pass or failure at each executed scope. R000 checks the set. R001 checks identifier format, R002 uniqueness, R003 one normative shall, R004 each block reference, R005 nonempty allocation, R007 numeric presence and R009 vague wording. R008 checks each mandatory block for coverage. R007 and R009 are warnings. Numeric presence does not establish unit consistency.
+
+For AEB, R010–R022 check supported wording, allocation, conflicting values, positive rates, processing times and warning leads, range and latency bounds, ordered deadlines, verification method and required timing clauses. See the [clause parser](../backend/app/judge/param_extractor.py) for accepted alternatives. Use the block label from the diagram, one block per physical clause, seconds or milliseconds for times, metres for range, Hz for rates and m/s² for deceleration. R022 is a warning for a driver warning lead under 0.1 s, which usually indicates a unit mistake. Unsupported wording on sensors, controllers, actuators or the driver warning blocks approval. A separate false-activation constraint remains untested.
+
+The example treats sensor channels as parallel, with the shortest specified range and longest latency. It adds explicit serial processing delays once per controller. A minimum update rate by itself supplies no measured delay and leaves the main suite unchanged. The verifier repeats the suite with fused data one full update interval old. If a case then fails, the rate requirement fails and blocks approval. If all cases pass, the rate stays untested, because no measured stream exists. The range limits the longitudinal solver. It does not change detections in the video.
 
 The AEB profile currently recognizes a controller whose ID or label contains the word AEB or the phrase automatic emergency braking. Other profiles remain blocked and receive no AEB verdict. Invalid extracted parameters produce V001. Missing values are listed as assumptions and block approval. Missing, duplicate or mismatched scenario results produce V002. Their partial evidence is saved and the suite cannot confer a pass.
 
@@ -94,15 +98,25 @@ The system suite records the scenario parameters, simulator identifier, time ste
 
 ### Individual test aeb.ttc-request/v1
 
-This test applies only to a single linked controller with the simulation method and this complete wording, allowing the optional words in brackets:
+This test applies to a single linked AEB controller with the simulation method. Brackets indicate optional words.
 
 > The <controller label> shall request [emergency] braking when the time-to-collision is below <number> s [and the closing speed is positive].
 
-Before the first request the modeled vehicles have constant speeds. For positive closing speed, compute the expected command time independently as initial gap divided by relative speed in m/s, minus the specified TTC threshold, plus sensor latency. Compare it with the simulator's first brake request using one integration step of tolerance. The recorded link contains the requirement UID and version, scenario ID, expected time, actual time, tolerance and result.
+Before the first request the modeled vehicles have constant speeds. For positive closing speed, compute the expected command time independently as initial gap divided by relative speed in m/s, minus the specified TTC threshold, plus combined latency and reaction time. Compare it with the simulator's first brake request using one integration step of tolerance. The recorded link contains the requirement UID and version, scenario ID, expected time, actual time, tolerance and result.
 
 A missing command in an observable case fails. A crossing before the start or outside the observation window cannot establish a pass. Partial timing coverage is marked `incomplete` and blocks approval. A verified timing verdict requires passing observations for every suite case and no assumed parameters. A timing test can pass while the vehicle collides. Such a collision still blocks approval.
 
-Other obligations retain the legacy `not_simulable` status, displayed as untested. Using a quantity as a simulation parameter creates no independent test of that requirement. This release does not verify real hardware, detection range, warning behavior, physical road performance or compliance with automotive standards.
+### Warning and brake response
+
+> The Driver Warning shall warn the driver at least 0.8 s before the emergency braking request.
+
+The `aeb.warning-lead/v1` test subtracts the modeled warning time from the emergency request time. A missing warning or a shorter lead fails. A 2.4 s TTC threshold can avoid all four collisions yet leave too little warning in the 80 km/h case. After a collision, the verifier suggests a higher threshold only if every supported requirement check also passes with it. Otherwise it names the requirement in conflict.
+
+> The Brake Actuator shall begin braking within 150 ms and achieve a deceleration of at least 8 m/s² within 350 ms after receiving a braking request.
+
+The `aeb.actuator/v1` test compares the first application of brake force and first observed target deceleration with separate deadlines from the same request. The simulated pressure ramp is the time between the two deadlines, 200 ms in the example, so a loose deadline is tested at its slowest. The brake model never builds pressure faster than 200 ms. A stricter requirement therefore fails. Ramps above 2 s are outside the model and block approval. A force or friction limit can prevent attainment. If a run ends before a deadline and the response cannot be observed, it cannot earn a full pass.
+
+The generated example has twelve timing checks across three requirements and four scenarios. Sensor range and latency, fusion cadence and actual vehicle behavior need independent measurements. The UI and exports label obligations without individual tests as untested (`not_simulable` in the API). Existing stored reports retain the evidence produced by their original checks.
 
 ## Regression checks
 

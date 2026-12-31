@@ -1,6 +1,6 @@
 import type { ExecutionLog, SimulationPreview, SimulationRecord, EngineeringHistory, RunSummary, Decision, Example, Health, Issue, MemoryItem, Policy, RiskMap, Scenario, SimResult, Snapshot, SystemModel, VideoParams, VideoResult, Detectors } from './types'
 
-import type { NexarClip, VideoRecord } from './types'
+import type { AebVideo, NexarClip, VideoRecord } from './types'
 
 export const API = import.meta.env.VITE_API_URL ?? ''
 
@@ -57,9 +57,13 @@ export const api = {
   nexarClips: () => call<NexarClip[]>('/video/nexar'),
   analyzeNexar: (id: string, p: VideoParams) => call<{ video_id: string }>(`/video/nexar/${id}`, post(p)),
   interruptVideo: (id: string) => call<{ ok: boolean }>(`/video/${id}/interrupt`, post({})),
-  videoEvidence: (id: string) => `${API}/api/video/${id}`,
-  getVideo: (id: string) => call<VideoResult>(`/video/${id}`),
+  videoEvidence: (id: string, stored: boolean) => `${API}/api/video/${id}${stored ? '/evidence' : ''}`,
+  getVideo: (id: string, signal?: AbortSignal) => call<VideoResult>(`/video/${id}`, { signal }),
   processedUrl: (id: string, download = false) => `${API}/api/video/${id}/processed${download ? '?download=true' : ''}`,
+  aebVideo: (id: string) => call<AebVideo>(`/video/${id}/aeb`),
+  buildAebVideo: (id: string, contact_s: number | null) => call<AebVideo>(`/video/${id}/aeb`, post({ contact_s })),
+  aebVideoUrl: (id: string, version: string, download = false) =>
+    `${API}/api/video/${id}/aeb/file?v=${version.slice(0, 12)}${download ? '&download=true' : ''}`,
   videoUrl: (id: string) => `${API}/api/video/${id}/file`,
   memory: (kind?: string) => call<MemoryItem[]>(`/memory${kind ? `?kind=${kind}` : ''}`),
   addMemory: (kind: string, text: string) => call<MemoryItem>('/memory', post({ kind, text })),

@@ -7,7 +7,7 @@ import secrets
 import time
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import FileResponse, PlainTextResponse, Response, StreamingResponse
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -43,8 +43,10 @@ class StartRun(BaseModel):
 class AdversaryIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     ttc_threshold_s: float = Field(1.6, ge=0.3, le=4)
+    sensor_range_m: float = Field(200, gt=0, le=500)
     sensor_latency_s: float = Field(0.1, ge=0, le=1)
     actuation_delay_s: float = Field(0.15, ge=0, le=1)
+    pressure_rise_s: float = Field(0.2, ge=0, le=2)
     brake_decel_mps2: float = Field(8.0, ge=1, le=12)
     obstacle_speed_kph: float = Field(0, ge=0, le=100)
 
@@ -70,7 +72,7 @@ def c() -> Container:
 def health():
     k = c()
     return {"status": "ok", "llm": k.llm.label, "embeddings": k.memory.embedder.name, "checkpoints": k.settings.checkpoint_backend,
-            "review_token_required": k.settings.review_token is not None,
+            "review_token_required": k.settings.review_token is not None, "hitl_policy": k.settings.hitl_policy,
             "video_max_seconds": k.settings.video_max_seconds, "video_max_mb": k.settings.video_max_mb}
 
 
@@ -250,8 +252,8 @@ def _export_inputs(run_id: str):
 
 @router.get("/runs/{run_id}/export/sysml", response_class=PlainTextResponse)
 def export_sysml(run_id: str):
-    model, reqs, _, revision = _export_inputs(run_id)
-    return to_sysml_v2(model, reqs) + f"// ADAS-Forge run {run_id} revision {revision}\n"
+    model, reqs, ver, revision = _export_inputs(run_id)
+    return to_sysml_v2(model, reqs, ver) + f"// ADAS-Forge run {run_id} revision {revision}\n"
 
 
 @router.get("/runs/{run_id}/export/trace", response_class=PlainTextResponse)
@@ -289,9 +291,11 @@ async def upload_video(request: Request, file: UploadFile = File(...), ego_speed
                        detector: str = Form(""), confirm_frames: int = Form(3),
                        sample_fps: float | None = Form(None), confidence: float | None = Form(None),
                        classes: list[str] | None = Form(None), run_id: str | None = Form(None),
-                       revision: int | None = Form(None),
+                       revision: int | None = Form(None), sensor_range_m: float = Form(200),
+                       focal_length_px: float | None = Form(None), calibration_width_px: int | None = Form(None),
                        ttc_threshold_s: float = Form(1.6), sensor_latency_s: float = Form(0.1),
-                       actuation_delay_s: float = Form(0.15), brake_decel_mps2: float = Form(8.0)):
+                       actuation_delay_s: float = Form(0.15), pressure_rise_s: float = Form(0.2),
+                       brake_decel_mps2: float = Form(8.0)):
     import pathlib
 
     from pydantic import ValidationError
@@ -313,9 +317,11 @@ async def upload_video(request: Request, file: UploadFile = File(...), ego_speed
         params = VideoParams(ego_speed_kph=ego_speed_kph, fov_deg=fov_deg, closing_offset_kph=closing_offset_kph,
                              lane_mode=lane_mode, quality=quality, detector=detector or None,
                              sample_fps=sample_fps, confidence=confidence, classes=classes,
-                             run_id=run_id, revision=revision,
+                             run_id=run_id, revision=revision, sensor_range_m=sensor_range_m,
+                             focal_length_px=focal_length_px, calibration_width_px=calibration_width_px,
                              confirm_frames=confirm_frames, ttc_threshold_s=ttc_threshold_s,
-                             sensor_latency_s=sensor_latency_s, actuation_delay_s=actuation_delay_s, brake_decel_mps2=brake_decel_mps2)
+                             sensor_latency_s=sensor_latency_s, actuation_delay_s=actuation_delay_s,
+                             pressure_rise_s=pressure_rise_s, brake_decel_mps2=brake_decel_mps2)
     except ValidationError as e:
         raise HTTPException(422, e.errors()[0]["msg"])
     vid, folder = k.videos.new_dir()
@@ -334,7 +340,7 @@ async def upload_video(request: Request, file: UploadFile = File(...), ego_speed
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
         k.videos.start(vid, file.filename or dest.name, params)
-    except Exception:
+    except (Exception, asyncio.CancelledError):
         dest.unlink(missing_ok=True)
         folder.rmdir()
         raise
@@ -344,6 +350,19 @@ async def upload_video(request: Request, file: UploadFile = File(...), ego_speed
 @router.get("/video/{video_id}")
 def get_video(video_id: str):
     return c().videos.get(video_id)
+
+
+@router.get("/video/{video_id}/evidence")
+def video_evidence(video_id: str):
+    import re
+
+    if not re.fullmatch(r"[a-f0-9]{8}(?:[a-f0-9]{24})?", video_id):
+        raise HTTPException(404, "Unknown analysis")
+    payload = c().videos.history.evidence_json(video_id)
+    if payload is None:
+        raise HTTPException(404, "No completed analysis in engineering history")
+    return Response(payload, media_type="application/json", headers={
+        "Content-Disposition": f'attachment; filename="analysis-{video_id}.json"'})
 
 
 @router.get("/video/{video_id}/file")
@@ -359,6 +378,32 @@ def processed_video(video_id: str, download: bool = False):
     path = c().videos.processed_path(video_id)
     return FileResponse(path, media_type="video/mp4",
                         filename=f"adas-replay-{video_id}.mp4" if download else None)
+
+
+class AebVideoIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    contact_s: float | None = Field(None, ge=0, le=3600)  # None: dataset annotation, then a clear camera jolt
+
+
+@router.post("/video/{video_id}/aeb", status_code=202)
+def build_aeb_video(video_id: str, body: AebVideoIn):
+    try:
+        c().videos.aeb.start(video_id, body.contact_s)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return c().videos.aeb.get(video_id)
+
+
+@router.get("/video/{video_id}/aeb")
+def aeb_video(video_id: str):
+    return c().videos.aeb.get(video_id)
+
+
+@router.get("/video/{video_id}/aeb/file")
+def aeb_video_file(video_id: str, download: bool = False):
+    path = c().videos.aeb.path(video_id)
+    return FileResponse(path, media_type="video/mp4",
+                        filename=f"aeb-applied-{video_id}.mp4" if download else None)
 
 
 @router.get("/detectors")

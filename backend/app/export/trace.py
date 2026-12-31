@@ -17,9 +17,20 @@ def _text(s: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r'["{}<>%]', " ", s)).strip()
 
 
+def verification_label(req: Requirement, report: VerificationReport | None) -> str:
+    if report:
+        for verdict in report.verdicts:
+            if (verdict.req_id, verdict.requirement_uid, verdict.version) == (req.id, req.uid, req.version):
+                if verdict.status == "not_simulable":
+                    return "untested"
+                return f"model test {verdict.status}"
+    return "no matching verdict"
+
+
 def to_requirement_diagram(model: SystemModel, reqs: list[Requirement], verification: VerificationReport | None = None) -> str:
-    out = ["requirementDiagram"]
+    out = ["requirementDiagram", "  %% Satisfaction denotes design allocation. Only model tests have verification links."]
     for r in reqs:
+        out.append(f"  %% {_n(r.id)} individual evidence - {verification_label(r, verification)}")
         if r.uid:
             out.append(f"  %% {r.uid} version {r.version}")
         out += [f"  requirement {_n(r.id)} {{", f"    id: {_n(r.id)}", f'    text: "{_text(r.text)}"',

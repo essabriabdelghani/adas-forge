@@ -35,7 +35,15 @@ def verify_summary(source: Path, entries: dict, model: dict, params: VideoParams
 
 def verify_report(report: dict, entries: dict, model: dict, params: VideoParams, manifest: str):
     rows = {row["clip"]: row for row in report["clips"]}
-    if (report["manifest"] != manifest or report["model"] != model or report["params"] != params.model_dump()
+    expected = params.model_dump()
+    # Frozen road-video/v1 reports predate explicit camera inputs and used the
+    # solver's fixed 200 m range and 0.2 s pressure buildup. Accept only the complete legacy shape.
+    additions = {"sensor_range_m": 200.0, "focal_length_px": None, "calibration_width_px": None,
+                 "pressure_rise_s": 0.2}
+    if additions.keys().isdisjoint(report["params"]) and all(expected[k] == v for k, v in additions.items()):
+        for key in additions:
+            del expected[key]
+    if (report["manifest"] != manifest or report["model"] != model or report["params"] != expected
             or report["run_id"] != params.run_id or report["revision"] != params.revision
             or len(rows) != len(report["clips"]) or rows.keys() != entries.keys()
             or aggregate(report["clips"]) != report["metrics"]):

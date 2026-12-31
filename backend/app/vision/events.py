@@ -83,7 +83,8 @@ def project(anchor: VideoFrame, target: float, params: VideoParams, scenario_id:
     sc = Scenario(id="custom", name="Video constant-speed sensitivity case",
                   ego_speed_kph=params.ego_speed_kph, obstacle_distance_m=anchor.distance_m,
                   obstacle_speed_kph=target, ttc_threshold_s=params.ttc_threshold_s,
-                  sensor_latency_s=params.sensor_latency_s, actuation_delay_s=params.actuation_delay_s,
+                  sensor_range_m=params.sensor_range_m, sensor_latency_s=params.sensor_latency_s,
+                  actuation_delay_s=params.actuation_delay_s, pressure_rise_s=params.pressure_rise_s,
                   brake_decel_mps2=params.brake_decel_mps2)
     result = simulate(sc, record=False)
     return {"executed_at": time.time(), "simulation": result.model_dump(mode="json", exclude={"samples"}),

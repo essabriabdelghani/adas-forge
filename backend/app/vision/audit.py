@@ -34,7 +34,8 @@ def _check_scenario(event, frames, params):
             or sc["ego_speed_kph"] != params.ego_speed_kph or speed is None
             or sc["obstacle_speed_kph"] != params.ego_speed_kph - 3.6 * speed
             or any(sc[k] != getattr(params, k) for k in (
-                "ttc_threshold_s", "sensor_latency_s", "actuation_delay_s", "brake_decel_mps2"))):
+                "ttc_threshold_s", "sensor_latency_s", "actuation_delay_s", "brake_decel_mps2",
+                "sensor_range_m", "pressure_rise_s"))):
         raise ValueError(f"Inconsistent simulation inputs for {event.id}")
 
 

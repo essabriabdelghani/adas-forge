@@ -14,6 +14,43 @@ def det(cx, w, bottom=0.8, label="car"):
     return Detection(label=label, score=0.9, x=cx - w / 2, y=bottom - w, w=w, h=w)
 
 
+def test_legacy_camera_report_requires_the_exact_historical_defaults():
+    from app.vision.evaluation import verify_report
+    from app.vision.validation import aggregate
+
+    base = VideoParams()
+    old = base.model_dump(exclude={"sensor_range_m", "focal_length_px", "calibration_width_px", "pressure_rise_s"})
+    report = dict(manifest="original", model={}, params=old, run_id=None, revision=None,
+                  clips=[], metrics=aggregate([]))
+    assert verify_report(report, {}, {}, base, "original") == {}
+    for changed in (VideoParams(sensor_range_m=80), VideoParams(pressure_rise_s=.5),
+                    VideoParams(focal_length_px=320, calibration_width_px=640)):
+        with pytest.raises(ValueError, match="Saved report differs"):
+            verify_report(report, {}, {}, changed, "original")
+    for partial in (dict(old, sensor_range_m=200), dict(old, calibration_width_px=None),
+                    {k: v for k, v in old.items() if k != "fov_deg"}):
+        with pytest.raises(ValueError, match="Saved report differs"):
+            verify_report(dict(report, params=partial), {}, {}, base, "original")
+
+
+def test_camera_inputs_and_range_sensitivity(tmp_path):
+    video = tmp_path / "camera.mp4"
+    make_video(video)
+    for bad in (dict(focal_length_px=320), dict(calibration_width_px=640),
+                dict(calibration_width_px=640, focal_length_px=0),
+                dict(calibration_width_px=640, focal_length_px=320, fov_deg=120)):
+        with pytest.raises(ValueError):
+            VideoParams(**bad)
+    params = VideoParams(focal_length_px=320, calibration_width_px=640, sensor_range_m=80)
+    result = analyze_video(video, ScriptedDetector(), params)
+    assert result.processing["camera"]["source"] == "supplied intrinsics"
+    assert "horizontal FOV" not in result.processing["assumed"]
+    assert result.processing["camera"]["range_scales"]["120"] == pytest.approx(1 / math.sqrt(3))
+    assert result.summary.what_if["simulation"]["scenario"]["sensor_range_m"] == 80
+    with pytest.raises(ValueError, match="Calibration width"):
+        analyze_video(video, ScriptedDetector(), VideoParams(focal_length_px=640, calibration_width_px=1280))
+
+
 def test_distance_model():
     # 1,8 m de large, caméra 90° sur 640 px : focale 320 px, boîte de 40 px -> 14,4 m
     assert estimate_distance(40 / 640, 640, 90, 1.8) == pytest.approx(14.4, rel=1e-3)

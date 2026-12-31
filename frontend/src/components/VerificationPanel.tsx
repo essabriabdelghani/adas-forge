@@ -3,14 +3,27 @@ import { Icon } from './ui/Icon'
 import { Term } from './ui/Term'
 
 const LABEL: Record<string, React.ReactNode> = {
-  ttc_threshold_s: <>Braking threshold (<Term k="TTC" />)</>, brake_decel_mps2: 'Deceleration', actuation_delay_s: 'Actuation delay', sensor_latency_s: 'Sensing and decision latency',
+  sensor_range_m: 'Modeled sensing range', ttc_threshold_s: <>Braking threshold (<Term k="TTC" />)</>, brake_decel_mps2: 'Deceleration', actuation_delay_s: 'Actuation delay', pressure_rise_s: 'Pressure buildup', sensor_latency_s: 'Sensing and decision latency',
 }
-const UNIT: Record<string, string> = { ttc_threshold_s: 's', brake_decel_mps2: 'm/s²', actuation_delay_s: 's', sensor_latency_s: 's' }
+const UNIT: Record<string, string> = { sensor_range_m: 'm', ttc_threshold_s: 's', brake_decel_mps2: 'm/s²', actuation_delay_s: 's', pressure_rise_s: 's', sensor_latency_s: 's' }
 const VERDICT = {
   verified: { label: 'Timing test passed', cls: 'bg-passsoft text-pass border-pass/40', icon: 'check' as const },
   failed: { label: 'Timing test failed', cls: 'bg-failsoft text-fail border-fail/40', icon: 'x' as const },
   incomplete: { label: 'Timing test incomplete', cls: 'bg-signalsoft text-ink border-signal', icon: 'eye' as const },
   not_simulable: { label: 'Untested', cls: 'bg-mist text-graphite border-rule', icon: 'eye' as const },
+}
+
+function describeTest(row: Verification['links'][number]) {
+  const seconds = (s?: number | null) => s == null ? 'missing' : s.toFixed(3) + ' s'
+  if (row.test === 'aeb.warning-lead/v1') {
+    return `Warning lead ${seconds(row.observed_s)} · minimum ${seconds(row.expected_s)}`
+  }
+  if (row.test === 'aeb.actuator/v1') {
+    return `Onset ${seconds(row.observed_onset_s)} / limit ${seconds(row.onset_limit_s)}. ` +
+      `${row.target_mps2} m/s² reached at ${seconds(row.observed_s)} / limit ${seconds(row.expected_s)}. ` +
+      `Peak ${row.peak_mps2?.toFixed(2)} m/s².`
+  }
+  return `Brake request ${seconds(row.observed_s)} · expected ${seconds(row.expected_s)} ± ${seconds(row.tolerance_s)}`
 }
 
 function Donut({ ok, total }: { ok: number; total: number }) {
@@ -41,7 +54,7 @@ export function VerificationPanel({ v }: { v: Verification }) {
           <p className="mt-1 text-sm text-graphite">These results describe the 1D model with the parameters below. Individual requirement tests are reported separately.</p>
         </div>
         <div className="flex gap-2">
-          <span className={`pill ${v.assumed.length ? 'bg-signalsoft text-[#8A5A00]' : 'bg-passsoft text-pass'}`}>{v.assumed.length ? `${v.assumed.length} value${v.assumed.length > 1 ? 's' : ''} assumed` : 'All values from your requirements'}</span>
+          <span className={`pill ${v.assumed.length ? 'bg-signalsoft text-[#8A5A00]' : 'bg-passsoft text-pass'}`}>{v.assumed.length ? `${v.assumed.length} value${v.assumed.length > 1 ? 's' : ''} assumed` : 'All listed inputs traced'}</span>
         </div>
       </div>
 
@@ -52,7 +65,7 @@ export function VerificationPanel({ v }: { v: Verification }) {
       <div className="grid gap-5 lg:grid-cols-2">
         <section>
           <h3 className="mb-1 font-display font-bold">Simulated parameters</h3>
-          <p className="mb-3 text-sm text-graphite">Each value comes from a requirement, or is assumed when no requirement states it.</p>
+          <p className="mb-3 text-sm text-graphite">These inputs come from requirements or marked defaults. Pressure buildup is the slowest one the actuator requirement allows, and never faster than 0.2 s. Warning policy and road conditions come from the scenario model.</p>
           <ul className="grid gap-2 sm:grid-cols-2">
             {Object.entries(v.params).map(([k, val]) => {
               const assumed = v.assumed.includes(k)
@@ -88,7 +101,7 @@ export function VerificationPanel({ v }: { v: Verification }) {
       {reqs.length > 0 && scen.length > 0 && (
         <section>
           <h3 className="mb-1 font-display font-bold">Verification matrix</h3>
-          <p className="mb-3 text-sm text-graphite">Each cell compares measured brake request timing with the expected time. A timely request can still lead to a collision.</p>
+          <p className="mb-3 text-sm text-graphite">Expand a test to compare model timing with its limit. Actuator deadlines start at the emergency request. A timely request can still lead to a collision.</p>
           <div className="overflow-x-auto rounded-xl border border-rule/80 bg-white">
             <table className="w-full text-sm">
               <thead>
@@ -105,7 +118,12 @@ export function VerificationPanel({ v }: { v: Verification }) {
                       const l = v.links.find((x) => x.req_id === r && x.scenario_id === o.scenario_id)
                       return (
                         <td key={o.scenario_id} className="px-2 py-2 text-center">
-                          {l ? <span className={`inline-grid h-6 w-6 place-items-center rounded-md ${l.passed ? 'bg-passsoft text-pass' : 'bg-failsoft text-fail'}`} title={l.test + ' · expected ' + l.expected_s.toFixed(3) + ' ± ' + l.tolerance_s + ' s · measured ' + (l.observed_s ?? 'missing') + ' s'}><Icon name={l.passed ? 'check' : 'x'} className="h-3.5 w-3.5" /></span> : <span className="text-xs text-graphite">Not tested</span>}
+                          {l ? <details className="min-w-28 text-xs">
+                            <summary className={`cursor-pointer rounded-md p-1 font-semibold ${l.passed ? 'bg-passsoft text-pass' : 'bg-failsoft text-fail'}`}>
+                              {l.passed ? 'Passed' : 'Failed'}
+                            </summary>
+                            <p className="mt-1 text-left">{describeTest(l)}</p>
+                          </details> : <span className="text-xs text-graphite">Not tested</span>}
                         </td>
                       )
                     })}

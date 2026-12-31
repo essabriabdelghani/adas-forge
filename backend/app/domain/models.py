@@ -81,6 +81,22 @@ class TraceLink(BaseModel):
 ReviewAction = Literal["approve", "edit", "reject", "request_changes"]
 
 
+class VideoSelection(BaseModel):
+    """Only identifiers cross the trust boundary. Evidence comes from the stored job."""
+
+    model_config = ConfigDict(extra="forbid")
+    video_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    event_id: str = Field(pattern=r"^E[0-9]{3,8}$")
+    requirement_uid: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
+    requirement_version: int | None = Field(None, ge=1, strict=True)
+
+    @model_validator(mode="after")
+    def consistent_link(self):
+        if (self.requirement_uid is None) != (self.requirement_version is None):
+            raise ValueError("Specify both requirement UID and version.")
+        return self
+
+
 class ReviewDecision(BaseModel):
     """Réponse de l'humain au point d'approbation (human-in-the-loop)."""
 
@@ -89,6 +105,7 @@ class ReviewDecision(BaseModel):
     reviewer: str = Field(min_length=1, max_length=128)
     revision: int = Field(ge=1, strict=True)
     gate_id: int = Field(ge=1, strict=True)
+    video: VideoSelection | None = None
     requirements: list[Requirement] | None = None  # edit only
     feedback: str | None = None  # pour reject (ou commentaire)
     save_as_rule: bool = False  # → mémoire procédurale
@@ -147,6 +164,7 @@ class ScenarioOutcome(BaseModel):
     outcome: Outcome | None = None
     checks: list[PhysicsCheck] = Field(default_factory=list)
     scenario: Scenario
+    decel_attained_s: float | None = None
     brake_request_s: float | None
     scenario_id: str
     name: str

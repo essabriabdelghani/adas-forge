@@ -28,11 +28,17 @@ from app.vision.analyzer import video_digest
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--keep-outputs", action="store_true", help="Keep MP4 and evidence in a fresh local folder")
+    parser.add_argument("--without-media", action="store_true",
+                        help="Run the review and export checks without private media or model weights")
     args = parser.parse_args()
+    if args.without_media and args.keep_outputs:
+        parser.error("No media to keep in the review-only check.")
     clips = [ROOT / f"data/nexar/collision/{key}.mp4" for key in ("00208", "00171")]
     weights = ROOT / "data/models/yolox_tiny.onnx"
     frontend = ROOT.parent / "frontend"
-    for path in (*clips, weights, frontend / "dist/index.html"):
+    if args.without_media:
+        clips = []
+    for path in ([*clips, weights] if clips else []) + [frontend / "dist/index.html"]:
         if not path.is_file():
             raise FileNotFoundError(path)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, socket.socket() as sock:
@@ -67,10 +73,12 @@ def main():
             env = dict(os.environ, TEST_REVIEW_TOKEN=token)
             env.setdefault("NODE_PATH", str(ROOT / ".pytest_cache/p041-playwright/node_modules"))
             subprocess.run(["node", str(frontend / "scripts/review-output.cjs"), url, rid, *map(str, clips)],
-                           env=env, cwd=tmp, check=True, timeout=360)
+                           env=env, cwd=tmp, check=True, timeout=600)
             history = container.runs.history.history(rid)
             reviews = [r for rev in history["revisions"] for r in rev["reviews"]]
-            assert [r["outcome"] for r in reviews] == ["edited", "rejected", "approved"]
+            expected = ["edited", "rejected", "changes_requested", "edited", "approved"] if clips else [
+                "edited", "rejected", "approved"]
+            assert [r["outcome"] for r in reviews] == expected
             assert history["snapshot"]["status"] == "completed"
             assert reviews[0]["request"]["save_as_rule"]
             assert len(container.memory.list("procedural")) == 1
@@ -81,7 +89,10 @@ def main():
                 assert result.video_sha256 == video_digest(media) and result.dataset is None
                 assert result.model_info["version"] == video_digest(weights)
                 assert result.validation["braking_onsets_s"]
-                assert result.revision_ref["revision"] == history["snapshot"]["revision"]
+                assert result.revision_ref["revision"] == reviews[-2]["revision"]
+            if not clips:
+                print("Verified review-only browser checks, persisted decisions and memory.")
+                return
             withheld = outputs["00208.mp4"]
             assert withheld.summary.what_if is None and withheld.events
             assert all("Anchor box misses image centre" in e.simulation_note for e in withheld.events)
@@ -100,6 +111,23 @@ def main():
             server.should_exit = True
             thread.join(10)
             set_container(None)
+        assert not thread.is_alive()
+        reopened = build_container(container.settings)
+        try:
+            restored = reopened.runs.history.history(rid)
+            assert restored["revisions"] == history["revisions"]
+            assert restored["video_manifest"] == history["video_manifest"]
+            assert restored["snapshot"]["approval"] == history["snapshot"]["approval"]
+            evidence = reviews[-2]["video_evidence"]
+            assert evidence["video_id"] == outputs["00171.mp4"].id
+            assert evidence["event"]["simulation"] == case
+            for result in outputs.values():
+                assert reopened.videos.get(result.id) == result
+                assert video_digest(reopened.videos.processed_path(result.id)) == result.processing["output"]["sha256"]
+                assert video_digest(reopened.videos.video_path(result.id)) == result.video_sha256
+            print("Reopened all decisions, evidence, checks, source and processed videos after shutdown.")
+        finally:
+            reopened.close()
 
 
 if __name__ == "__main__":

@@ -22,6 +22,18 @@ def test_sysml_doc_text_cannot_break_out_of_comment():
     assert "*/ package" not in to_sysml_v2(MODEL, [r])
 
 
+def test_both_exports_distinguish_unverified_and_stale_requirements():
+    reqs = good_set()
+    report = verify(reqs, MODEL)
+    for export in (to_requirement_diagram, to_sysml_v2):
+        txt = export(MODEL, reqs, report)
+        assert "REQ_001 individual evidence - untested" in txt
+        assert "REQ_003 individual evidence - model test verified" in txt
+    reqs[2].version += 1
+    for export in (to_requirement_diagram, to_sysml_v2):
+        assert "REQ_003 individual evidence - no matching verdict" in export(MODEL, reqs, report)
+
+
 def test_requirement_diagram_has_satisfies_and_verifies():
     reqs = good_set()
     txt = to_requirement_diagram(MODEL, reqs, verify(reqs, MODEL))

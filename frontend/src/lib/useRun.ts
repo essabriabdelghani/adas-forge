@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { API, api } from '../api'
+import { draftKey } from './reviewDraft'
 import type { Decision, Policy, RunEvent, Snapshot } from '../types'
 
 const REFRESH_ON = ['interrupt', 'run_completed', 'run_failed', 'resumed', 'interrupted', 'recovering']
@@ -81,7 +82,10 @@ export function useRun() {
     setSubmitting(true)
     setError(null)
     try {
-      if (decision) await api.review(runId, decision, token)
+      if (decision) {
+        await api.review(runId, decision, token)
+        sessionStorage.removeItem(draftKey(runId, decision.gate_id))
+      }
       else await api.recover(runId)
       if (active.current !== runId) return
       setBrowsing(false)

@@ -24,7 +24,8 @@ from app.judge.adversary import worst_cases
 from app.judge.mermaid_parser import parse_mermaid
 from app.judge.model_checker import check_model
 from app.judge.requirements_validator import errors, validate_requirements
-from app.judge.verification import IncompleteSuiteError, is_aeb_controller, verify
+from app.judge.param_extractor import is_aeb_controller
+from app.judge.verification import IncompleteSuiteError, verify
 from app.llm.client import LLMClient
 from app.memory.long_term import MemoryStore
 
@@ -119,7 +120,7 @@ def build_graph(llm: LLMClient, memory: MemoryStore, bus: EventBus, checkpointer
         bus.emit(r, "agent_started", "judge", "Validating requirements")
         issues = validate_requirements(reqs_of(state), SystemModel(**state["model"]), checks=checks)
         data = [i.model_dump() for i in issues]
-        ids = record(state, "validation", {"ruleset": "requirements/v1", "checks": checks, "issues": data})
+        ids = record(state, "validation", {"ruleset": "requirements/v2", "checks": checks, "issues": data})
         bus.emit(r, "judge", "judge", f"{len(errors(issues))} error(s)", issues=data)
         return {"validation_issues": data, "validation_checks": checks, "verification": None, "adversary": [],
                 "evidence_ids": ids}
@@ -219,7 +220,11 @@ def build_graph(llm: LLMClient, memory: MemoryStore, bus: EventBus, checkpointer
             return {"reviewed_evidence": evidence(state), "evidence_ids": {}, "verification": None,
                     "validation_checks": [], "validation_issues": [], "adversary": []}
         if d.decision == "edit":
-            return new_revision(state, d.requirements, "edited", {"reviewer": d.reviewer, "feedback": d.feedback})
+            provenance = {"reviewer": d.reviewer, "feedback": d.feedback,
+                          "review_id": state["decision"]["review_id"], "input_revision": d.revision}
+            if d.video:
+                provenance["video"] = d.video.model_dump()
+            return new_revision(state, d.requirements, "edited", provenance)
         if d.decision == "request_changes":
             # Keep the reviewed evidence and revision. The gate gets a new ID so stale approvals fail.
             return {"feedback": d.feedback.strip(), "reviewed_evidence": None}

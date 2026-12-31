@@ -77,16 +77,17 @@ export interface MemoryItem { id: string; kind: MemoryKind; text: string; meta: 
 export interface Example { id: string; title: string; source: string }
 export interface Health {
   status: string; llm: string; embeddings: string; checkpoints: string
-  review_token_required: boolean; video_max_seconds: number; video_max_mb: number
+  hitl_policy?: Policy; review_token_required: boolean; video_max_seconds: number; video_max_mb: number
 }
-export interface Decision { gate_id: number; reviewer: string; revision: number; decision: 'approve' | 'edit' | 'reject' | 'request_changes'; requirements?: Requirement[]; feedback?: string; save_as_rule?: boolean }
+export interface VideoSelection { video_id: string; event_id: string; requirement_uid?: string; requirement_version?: number }
+export interface Decision { gate_id: number; reviewer: string; revision: number; decision: 'approve' | 'edit' | 'reject' | 'request_changes'; requirements?: Requirement[]; feedback?: string; save_as_rule?: boolean; video?: VideoSelection }
 
 export type Policy = 'always' | 'conditional'
 export interface ReqVerdict { req_id: string; requirement_uid: string; version: number; status: 'verified' | 'failed' | 'incomplete' | 'not_simulable'; detail: string; scenario_ids: string[] }
 export interface ScenarioOutcome { scenario_id: string; name: string; passed: boolean; impact_speed_kph: number; min_ttc_s: number; outcome?: Outcome; metrics?: SimMetrics }
 export interface Verification {
   params: Record<string, number>; sources: Record<string, string[]>; assumed: string[]; outcomes: ScenarioOutcome[]
-  verdicts: ReqVerdict[]; links: { scenario_id: string; req_id: string; requirement_uid: string; version: number; passed: boolean; test: string; expected_s: number; observed_s: number | null; tolerance_s: number }[]; all_passed: boolean
+  verdicts: ReqVerdict[]; links: { scenario_id: string; req_id: string; requirement_uid: string; version: number; passed: boolean; test: string; onset_limit_s?: number; observed_onset_s?: number | null; target_mps2?: number; peak_mps2?: number; expected_s: number; observed_s: number | null; tolerance_s: number }[]; all_passed: boolean
   suggestion: string | null; suggested_ttc_s: number | null
 }
 export interface WorstCase { scenario: Scenario; impact_speed_kph: number }
@@ -100,6 +101,7 @@ export interface VideoDetection { label: string; score: number; x: number; y: nu
 export type AebState = 'clear' | 'warning' | 'braking'
 export interface VideoFrame { t: number; frame: number | null; track_id: number | null; detections: VideoDetection[]; lead: number | null; distance_m: number | null; closing_mps: number | null; ttc_s: number | null; state: AebState }
 export interface VideoParams {
+  sensor_range_m?: number; pressure_rise_s?: number; calibration_width_px?: number; focal_length_px?: number
   ego_speed_kph: number; fov_deg: number; lane_mode: 'ego' | 'any'; quality: 'fast' | 'accurate'
   detector: DetectorName; closing_offset_kph: number; ttc_threshold_s: number; sensor_latency_s: number
   actuation_delay_s: number; brake_decel_mps2: number; sample_fps?: number; confidence?: number
@@ -133,7 +135,9 @@ export interface VideoResult {
   id: string; status: VideoRecord['status']; progress: number; error: string | null; filename: string
   video_sha256: string | null; dataset: NexarClip | null; model_info: { id?: string; confidence?: number }
   processing: {
+    camera?: { source: string; focal_length_px: number; width_px: number; range_scales: Record<string, number> }
     nominal_sample_fps?: number; truncated?: boolean; experimental_path_check?: boolean; phase?: string
+    timestamp_source?: string; uneven_pts?: boolean; decoded_frames?: number; stride?: number
     output?: { codec: string; frames: number; width: number; height: number; bytes: number; sha256: string }
   }
   revision_ref: { run_id: string; revision: number; status_at_start: string; requirements: Requirement[] } | null
@@ -147,17 +151,38 @@ export interface VideoResult {
   fps: number; duration_s: number; width: number; height: number; params: VideoParams; frames: VideoFrame[]; summary: VideoSummary | null
 }
 
+export interface AebVideoResult {
+  contact_s: number; contact_source: 'reviewer' | 'dataset' | 'camera_jolt'
+  closing_basis: 'tracked_vehicle' | 'stationary_obstacle'; closing_mps: number; scenario: Scenario
+  warning_s: number | null; request_s: number | null; brake_onset_s: number | null; camera_request_s: number | null
+  outcome: 'stopped' | 'speed_matched' | 'collision'; collided: boolean
+  impact_speed_kph: number; unbraked_impact_kph: number; remaining_gap_m: number
+  output: { sha256: string; duration_s: number }
+}
+export interface AebVideo {
+  status: 'none' | 'running' | 'done' | 'failed'; progress: number; error: string | null
+  candidates: number[]; result: AebVideoResult | null
+}
+
 export interface RunSummary { id: string; title: string; status: RunStatus; revision: number; created_at: number }
+interface Artifact { name: string; url: string; sha256: string | null }
+interface Artifacts { source: Artifact; analysis: Artifact; processed: Artifact | null }
+interface FrozenVideo {
+  video_id: string; revision: number; artifacts: Artifacts; model: VideoResult['model_info']
+  event: RoadEvent; requirement: RoadEvent['requirements'][number] | null; observations: VideoFrame[]
+}
 export interface EngineeringHistory {
   videos: VideoRecord[]
+  video_manifest?: { entries: {video_id: string; revision: number; artifacts: Artifacts}[] }
   id: string; source: string; snapshot: Snapshot
   revisions: {
     revision: number; created_at: number; origin: string; requirements: Requirement[]
-    provenance: { model?: string; reviewer?: string }
+    provenance: { model?: string; reviewer?: string; review_id?: number; input_revision?: number; video?: VideoSelection }
     changes: { uid: string; id: string; version: number; action: string; fields: Record<string, { before: unknown; after: unknown }> }[]
     evidence: { id: number; stage: string; payload: { checks?: { rule: string; passed: boolean }[]; outcomes?: ScenarioOutcome[] } }[]
     reviews: { id: number; reviewer: string; decision: string; outcome: string; created_at: number; finished_at: number | null
-      resulting_revision: number | null; reviewed_evidence: Record<string, number>; final_evidence: Record<string, number> | null; request: { feedback?: string } }[]
+      resulting_revision: number | null; reviewed_evidence: Record<string, number>; final_evidence: Record<string, number> | null
+      video_evidence?: FrozenVideo | null; request: { feedback?: string; video?: VideoSelection | null } }[]
   }[]
 }
 
