@@ -142,8 +142,11 @@ async function main() {
         assert.equal(await label('Saved analyses').inputValue(), previous)
         assert(await page.getByRole('link', { name: 'Download processed MP4' }).isVisible())
       }
-      // Drop one status read. All successful responses still come from the real application.
-      await page.route(/\/api\/video\/[a-f0-9]{32}$/, route => route.abort(), { times: 1 })
+      // First clip: drop status reads until the page stops polling, then resume with the button.
+      // Next clip: drop one read, and the page recovers on its own. Other responses come from the real application.
+      const manual = clip === clips[0], statusUrl = /\/api\/video\/[a-f0-9]{32}$/
+      let dropped = 0
+      await page.route(statusUrl, route => { dropped++; return route.abort() }, manual ? {} : { times: 1 })
       await file.setInputFiles(clip)
       await label(/Camera field of view/).fill('120')
       await label(/This video shows a collision/).check()
@@ -152,12 +155,16 @@ async function main() {
       const { video_id } = await (await uploaded).json()
       assert(video_id)
       previous = video_id
-      await button('Retry status').waitFor()
-      assert.equal(await page.evaluate(() => sessionStorage.getItem('adas.video')), video_id)
-      if (clip === clips[0]) await button('Retry status').click()
+      await page.waitForFunction(id => sessionStorage.getItem('adas.video') === id, video_id)
+      if (manual) {
+        await page.getByText(/Polling paused/).waitFor()
+        await page.unroute(statusUrl)
+        await button('Retry status').click()
+      }
       const download = page.getByRole('link', { name: 'Download processed MP4' })
       await page.locator('a[href*="' + video_id + '/processed"]').waitFor({ timeout: 160000 })
       assert.equal(await button('Retry status').count(), 0)
+      assert.equal(dropped, manual ? 4 : 1)
       const result = await (await page.request.get(url + '/api/video/' + video_id)).json()
       const evidenceDownload = page.waitForEvent('download')
       await page.getByRole('link', { name: 'Download evidence' }).click()

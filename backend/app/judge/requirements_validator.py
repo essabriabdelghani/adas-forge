@@ -24,27 +24,26 @@ def validate_requirements(reqs: list[Requirement], model: SystemModel, *, checks
                                 ref_ids=([req.id] if req else []) + ([block] if block else [])))
 
     check("R000", bool(reqs), "No requirement was produced.")
-    if not reqs:
-        return issues
-    counts = Counter(r.id for r in reqs)
-    covered: set[str] = set()
-    for r in reqs:
-        check("R001", bool(re.fullmatch(r"REQ-\d{3}", r.id)), f"{r.id}: id must look like REQ-001.", r)
-        check("R002", counts[r.id] == 1, f"Duplicate id {r.id}.", r)
-        text = r.text.lower()
-        check("R003", len(re.findall(r"\bshall\b", text)) == 1, f"{r.id}: use exactly one normative shall.", r)
-        check("R005", bool(r.block_ids), f"{r.id}: link it to at least one block.", r)
-        for bid in r.block_ids:
-            check("R004", model.block(bid) is not None, f"{r.id}: unknown block {bid}.", r, bid)
-        covered.update(r.block_ids)
-        check("R007", bool(re.search(r"\d", text)), f"{r.id}: no numeric value.", r, severity="warning")
-        vague = [w for w in _VAGUE if re.search(rf"\b{re.escape(w)}\b", text)]
-        check("R009", not vague, f"{r.id}: vague wording {', '.join(vague)}.", r, severity="warning")
-    for b in model.blocks:
-        if b.kind in _COVERED_KINDS:
-            check("R008", b.id in covered, f"Block {b.label} has no requirement.", block=b.id)
-    if any(is_aeb_controller(b) for b in model.blocks):
-        _check_aeb(reqs, model, check)
+    if reqs:
+        counts = Counter(r.id for r in reqs)
+        covered: set[str] = set()
+        for r in reqs:
+            check("R001", bool(re.fullmatch(r"REQ-\d{3}", r.id)), f"{r.id}: id must look like REQ-001.", r)
+            check("R002", counts[r.id] == 1, f"Duplicate id {r.id}.", r)
+            text = r.text.lower()
+            check("R003", len(re.findall(r"\bshall\b", text)) == 1, f"{r.id}: use exactly one normative shall.", r)
+            check("R005", bool(r.block_ids), f"{r.id}: link it to at least one block.", r)
+            for bid in r.block_ids:
+                check("R004", model.block(bid) is not None, f"{r.id}: unknown block {bid}.", r, bid)
+            covered.update(r.block_ids)
+            check("R007", bool(re.search(r"\d", text)), f"{r.id}: no numeric value.", r, severity="warning")
+            vague = [w for w in _VAGUE if re.search(rf"\b{re.escape(w)}\b", text)]
+            check("R009", not vague, f"{r.id}: vague wording {', '.join(vague)}.", r, severity="warning")
+        for b in model.blocks:
+            if b.kind in _COVERED_KINDS:
+                check("R008", b.id in covered, f"Block {b.label} has no requirement.", block=b.id)
+        if any(is_aeb_controller(b) for b in model.blocks):
+            _check_aeb(reqs, model, check)
     return issues
 
 

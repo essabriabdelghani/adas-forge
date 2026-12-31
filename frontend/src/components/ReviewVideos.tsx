@@ -8,7 +8,7 @@ export const selectionKey = (id: string, revision: number) => `adas.evidence.${i
 
 /** Keep only the four known fields, each reduced to a plain identifier or number. */
 const plain = (s: VideoSelection): VideoSelection => ({
-  video_id: s.video_id && safeId(s.video_id), event_id: s.event_id && safeId(s.event_id),
+  video_id: s.video_id ? safeId(s.video_id) : '', event_id: s.event_id ? safeId(s.event_id) : '',
   ...(s.requirement_uid ? { requirement_uid: safeId(s.requirement_uid), requirement_version: Number(s.requirement_version) } : {}),
 })
 
