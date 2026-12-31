@@ -19,6 +19,10 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app.paths import inside  # noqa: E402
+
 UA = {"User-Agent": "ADAS-Forge-dataset-fetcher/1.0 (student research project)"}
 COCO128_URL = "https://github.com/ultralytics/assets/releases/download/v0.0.0/coco128.zip"
 COMMONS_API = "https://commons.wikimedia.org/w/api.php"
@@ -99,7 +103,8 @@ def main() -> int:
     ap.add_argument("--n", type=int, default=5)
     ap.add_argument("--max-mb", type=float, default=60)
     a = ap.parse_args()
-    return coco128(Path(a.out)) if a.source == "coco128" else commons(Path(a.out) / "commons", a.query, a.n, a.max_mb)
+    out = inside(a.out)
+    return coco128(out) if a.source == "coco128" else commons(out / "commons", a.query, a.n, a.max_mb)
 
 
 if __name__ == "__main__":

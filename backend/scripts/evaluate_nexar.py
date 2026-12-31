@@ -17,6 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 
+from app.paths import inside  # noqa: E402
 from app.vision.validation import onsets, score_clip  # noqa: E402
 
 
@@ -35,7 +36,7 @@ def main() -> int:
     from app.vision.analyzer import analyze_video
     from app.vision.schemas import VideoParams
 
-    root = Path(a.data).resolve()
+    root = inside(a.data)
     if a.out.resolve().is_relative_to(root) or a.out.exists():
         ap.error("Choose a new output directory outside the dataset.")
     if a.detector not in DETECTORS:

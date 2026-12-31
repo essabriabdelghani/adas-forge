@@ -64,11 +64,13 @@ docker compose config --quiet
 python -B backend/scripts/check_deployment.py
 ```
 
-Use the repository root. Set application variables in the optional, private `backend/.env`. For an offline writer use `LLM_PROVIDER=mock` and `EMBEDDING_PROVIDER=hash`. Configure `REVIEW_TOKEN` when reviewer access must be restricted. Keep credentials out of images and source control. The named volume `adasforge-data` mounts at `/data`. For a new volume, provision the appropriate [model and data files](detectors-and-data.md) separately. Images exclude local data. The default detector setting disables automatic downloads.
+Use the repository root. Set application variables in the optional, private `backend/.env`. For an offline writer use `LLM_PROVIDER=mock` and `EMBEDDING_PROVIDER=hash`. Configure `REVIEW_TOKEN` when reviewer access must be restricted. Keep credentials out of images and source control. The named volume `adasforge-data` mounts at `/data`. The backend image contains the default YOLOX Tiny detector, fetched at build time and checked against its SHA-256. A model file under `/data/models` takes precedence. Provision [other models and data](detectors-and-data.md) separately. Images exclude local data. The default detector setting disables automatic downloads.
+
+Both services run as unprivileged users. Volumes written by earlier images belong to root, so a short `storage` task hands `/data` to the service account before the backend starts. It has no network access and changes ownership only.
 
 The two host ports bind to loopback. Override `ADAS_BACKEND_PORT` (8000), `ADAS_FRONTEND_PORT` (8081) or `ADAS_STOP_GRACE_PERIOD` (60s) in the Compose shell. Leave time beyond the application's drain window for HTTP shutdown and cleanup. The frontend waits for backend readiness at startup and checks its own root page thereafter. This startup dependency does not monitor later API health.
 
-On a host with sufficient engine disk space, use a fresh project name for an isolated smoke test. These runtime steps remain unverified on the development host.
+On a host with sufficient engine disk space, use a fresh project name for an isolated smoke test. The [verification record](p06-verification.md) lists the runs on the development host.
 
 ```powershell
 docker compose -p adas-forge-smoke up --build --wait
@@ -79,4 +81,12 @@ Invoke-RestMethod http://127.0.0.1:8081/api/health
 
 Open http://127.0.0.1:8081 and generate a disposable draft. Record the run ID and leave it awaiting review. Stop the project with `docker compose -p adas-forge-smoke stop`, then repeat `up --wait` with the same project name. Confirm the run and its pending human gate survived before stopping again. Retain the volume.
 
-The backend uses direct Python version constraints, a build-time dependency check and an import smoke test. The frontend requires the lockfile and runs `npm ci`. Base image tags and transitive Python dependencies can still change. The setup targets a local host. Network exposure, capacity testing and multi-process coordination need separate review.
+The backend installs `requirements.lock`, which pins every direct and transitive package with its hashes, and accepts prebuilt wheels only. The build also runs a dependency check and an import smoke test. The frontend requires its lockfile and runs `npm ci` without package scripts. Base image tags can still change. After editing `requirements.txt` or `constraints-docker.txt`, refresh both locks from `backend` with [uv](https://docs.astral.sh/uv/) and run the deployment check.
+
+```powershell
+foreach ($name in 'requirements', 'requirements-dev') {
+  uv pip compile "$name.txt" -c constraints-docker.txt --generate-hashes --only-binary :all: --python-version 3.11 --python-platform x86_64-manylinux_2_28 --no-header -o "$name.lock"
+}
+```
+
+The setup targets a local host. Network exposure, capacity testing and multi-process coordination need separate review.

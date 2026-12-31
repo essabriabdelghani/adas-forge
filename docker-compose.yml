@@ -1,4 +1,12 @@
 services:
+  # Volumes written by earlier images belong to root. Hand them to the service account once.
+  storage:
+    build: ./backend
+    user: "0"
+    command: ["chown", "-R", "app:app", "/data"]
+    network_mode: none
+    healthcheck: { disable: true }
+    volumes: [adasforge-data:/data]
   backend:
     build: ./backend
     env_file: [{ path: ./backend/.env, required: false }]
@@ -6,6 +14,9 @@ services:
       DATA_DIR: /data
     volumes: [adasforge-data:/data]
     init: true
+    depends_on:
+      storage:
+        condition: service_completed_successfully
     stop_grace_period: ${ADAS_STOP_GRACE_PERIOD:-60s}
     ports: ["127.0.0.1:${ADAS_BACKEND_PORT:-8000}:8000"]
   frontend:
@@ -13,6 +24,6 @@ services:
     depends_on:
       backend:
         condition: service_healthy
-    ports: ["127.0.0.1:${ADAS_FRONTEND_PORT:-8081}:80"]
+    ports: ["127.0.0.1:${ADAS_FRONTEND_PORT:-8081}:8080"]
 volumes:
   adasforge-data:

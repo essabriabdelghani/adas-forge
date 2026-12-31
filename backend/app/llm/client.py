@@ -13,7 +13,7 @@ class LLMError(RuntimeError):
 
 
 def extract_json(text: str) -> dict:
-    text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
+    text = re.sub(r"(?:^```(?:json)?)|(?:```$)", "", text.strip(), flags=re.M).strip()
     def unique(pairs):
         obj = dict(pairs)
         if len(obj) != len(pairs):

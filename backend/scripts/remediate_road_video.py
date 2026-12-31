@@ -13,6 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.datasets import load_nexar
+from app.paths import inside
 from app.vision.analyzer import derive_events
 from app.vision.audit import audit_links, window_diagnostics
 from app.vision.detector import YoloxDetector
@@ -160,4 +161,4 @@ if __name__ == "__main__":
     parser.add_argument("--source", type=Path, default=Path("evaluations/p04"))
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
-    replay(args.data.resolve(), args.source.resolve(), args.out.resolve())
+    replay(inside(args.data), args.source.resolve(), args.out.resolve())

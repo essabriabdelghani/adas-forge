@@ -100,6 +100,16 @@ For evidence-linked work, **open a pending AEB revision before uploading**. Keep
 - [SQLite history](backend/app/engineering.py) checks the current gate and [resolves selected video evidence](backend/app/vision/history.py) in the review transaction. A snapshot preserves the event, track, supporting observations, linked UID/version, parameters and simulation. The edited revision references its source decision. Earlier footage remains evidence for the original revision.
 - In **Traceability**, expand the input and resulting revisions. Download history JSON and the separate source, analysis and processed artifacts. The manifest identifies the exact analysis bytes and available media hashes. Missing historical provenance remains explicitly unavailable. Tab-local drafts are temporary. The reviewer token field is never saved with the draft.
 
+## Run with Docker
+
+Start Docker, then run this from the repository root.
+
+```powershell
+docker compose up -d --build --wait
+```
+
+Open http://127.0.0.1:8081. The image includes the Tiny detector, so video replay needs no extra file. Reviews and videos stay in the `adasforge-data` volume after `docker compose down`. Settings go in the optional `backend/.env`. The ports accept local connections only. The [operations guide](docs/production-quality.md) covers ports, recovery and checks.
+
 ## Run on Windows
 
 Use Python 3.11, Node 22, npm and a current H.264-capable browser. The tested setup uses CPU inference, offline text drafting and local files. Docker and provider keys are optional. The [demo guide](docs/p06-demo.md) lists verified hashes, attribution, exact setup and recovery steps.
@@ -187,12 +197,12 @@ Set-Location ..\frontend
 npm.cmd run build
 ```
 
-On 31 December 2026 the local suite passed **573 tests with no skips**. The original P0.6 suite had 410. TypeScript and the production build passed with a Vite chunk-size warning. The [Chrome regression](backend/scripts/check_review_output.py) requires Chrome and the optional Playwright harness. Use `--without-media` for review and exports alone. The full check also uses two local recordings and Tiny weights in an isolated store. See the [verification record](docs/p06-verification.md) for exact commands and results.
+On 31 December 2026 the local suite passed **592 tests with no skips**. The original P0.6 suite had 410. TypeScript and the production build passed with a Vite chunk-size warning. The [Chrome regression](backend/scripts/check_review_output.py) requires Chrome and the optional Playwright harness. Use `--without-media` for review and exports alone. The full check also uses two local recordings and Tiny weights in an isolated store. See the [verification record](docs/p06-verification.md) for exact commands and results.
 
-[GitHub Actions](https://github.com/essabriabdelghani/adas-forge/actions/workflows/ci.yml) runs three jobs on each push. They cover the backend suite without private recordings, the review and export checks in Chrome, and a Docker Compose build with a restart that must preserve a pending review. All three passed on 31 December 2026 in [this run](https://github.com/essabriabdelghani/adas-forge/actions/runs/52991998653). An [earlier backend run](https://github.com/essabriabdelghani/adas-forge/actions/runs/52981114535) that day failed. Tests that depend on local recordings are skipped there. Docker has not been run on the Windows development host. See the [operations guide](docs/production-quality.md) for recovery and Compose checks.
+[GitHub Actions](https://github.com/essabriabdelghani/adas-forge/actions/workflows/ci.yml) runs three jobs on each push. They cover the backend suite without private recordings, the review and export checks in Chrome, and a Docker Compose build that must preserve a pending review across a restart and process a generated clip with the bundled detector. All three passed on 31 December 2026 in [this run](https://github.com/essabriabdelghani/adas-forge/actions/runs/53003410666). An [earlier backend run](https://github.com/essabriabdelghani/adas-forge/actions/runs/52981114535) that day failed. Tests that depend on local recordings are skipped there. The Compose stack was also run with Docker Desktop on the Windows development host, including a recorded collision clip in Chrome. See the [operations guide](docs/production-quality.md) for recovery and Compose checks.
 
 ## Limits and next work
 
-The verified runs use fixed-rate footage. Variable-rate timing has unit coverage, with no broad codec or camera validation. A model confidence score is not a calibrated distance or a collision probability. Useful next steps include independently labeled recordings, synchronized telemetry, wider variable-rate coverage, authenticated reviewer identities and a Docker runtime rehearsal.
+The verified runs use fixed-rate footage. Variable-rate timing has unit coverage, with no broad codec or camera validation. A model confidence score is not a calibrated distance or a collision probability. Useful next steps include independently labeled recordings, synchronized telemetry, wider variable-rate coverage and authenticated reviewer identities.
 
 Historical work remains available in the [P0.4 baseline](docs/p04-acceptance.md), [P0.4.1 audit](docs/p04_1-final-review.md), [optical replay](docs/p04_2-optimization-report.md), [independent data study](docs/p04_5-acceptance.md), [temporal experiment](docs/p04_6-experiment-1-results.md) and [P0.5 verification](docs/production-quality-verification.md). Experimental replays remain separate from the standard video workflow.

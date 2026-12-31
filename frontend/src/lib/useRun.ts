@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { API, api } from '../api'
+import { safeId } from './ids'
 import { draftKey } from './reviewDraft'
 import type { Decision, Policy, RunEvent, Snapshot } from '../types'
 
@@ -33,7 +34,7 @@ export function useRun() {
 
   useEffect(() => {
     if (!runId) return
-    const es = new EventSource(`${API}/api/runs/${runId}/events`)
+    const es = new EventSource(`${API}/api/runs/${safeId(runId)}/events`)
     es.onopen = () => void refresh(runId)
     es.onmessage = (m) => {
       if (active.current !== runId) return
@@ -64,7 +65,7 @@ export function useRun() {
 
   useEffect(() => {
     if (runId && snap && ['waiting_review', 'completed'].includes(snap.status)) {
-      sessionStorage.setItem('adas.review', runId)
+      sessionStorage.setItem('adas.review', safeId(runId))
     }
   }, [runId, snap])
 

@@ -118,4 +118,20 @@ This table covers the later addition that rebuilds a collision clip with modeled
 
 The jolt thresholds were chosen on these same 30 clips, so the counts describe the sample and do not predict accuracy elsewhere. Avoidance in all 20 follows from the model inputs. It says nothing about how a real sensor or vehicle would have performed.
 
-The Docker engine was not running on this host. The compose job in GitHub Actions builds and restarts the containers.
+The Docker engine was not running on this host for that check.
+
+### Containers and hardening
+
+This table covers the later change that runs the containers without root, bundles the Tiny detector and pins every Python package by hash. It used Docker Desktop on the same Windows host.
+
+| Check | Result |
+|---|---|
+| Full backend, four parallel processes | **592 passed**, zero failures or skips. 19 cases are new |
+| Image build and health | Backend and frontend healthy. Backend runs as uid 10001 and nginx as uid 101 |
+| Generated clip through the proxy | Analysis, AEB video and download digests passed with the bundled model |
+| Recorded clip 00208 in Chrome against the containers | Passed in 82 s with no page error. The model stops closing with 5.4 m left |
+| Restart | The pending review and its human gate survived |
+| Volume owned by root, as written by earlier images | The `storage` task changed the ownership. The saved review stayed readable |
+| Static deployment checks | Passed |
+
+Local container runs used the offline writer and hash embeddings. No load test or public deployment was attempted.

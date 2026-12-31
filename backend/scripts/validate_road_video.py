@@ -16,6 +16,7 @@ from app.datasets import load_nexar
 from app.deps import build_container
 from app.engineering import EngineeringStore
 from app.examples import EXAMPLES
+from app.paths import inside
 from app.vision.analyzer import analyze_video
 from app.vision.detector import YoloxDetector
 from app.vision.evaluation import clip_row, event_rows, reuse_clip, review_totals, verify_summary
@@ -54,7 +55,7 @@ def main():
     parser.add_argument("--fps", type=float, default=5)
     parser.add_argument("--resume", type=Path, help="Read-only prior output. Infer only missing clips.")
     args = parser.parse_args()
-    root, out = args.data.resolve(), args.out.resolve()
+    root, out = inside(args.data), args.out.resolve()
     source = args.resume.resolve() if args.resume else None
     if out.exists() or out.is_relative_to(root) or (source and out.is_relative_to(source)):
         parser.error("Choose a fresh directory outside the dataset and prior output.")

@@ -14,15 +14,26 @@ def check_images():
     api = (backend / "Dockerfile").read_text(encoding="utf8")
     web = (frontend / "Dockerfile").read_text(encoding="utf8")
     assert "HEALTHCHECK " in api and "http://127.0.0.1:8000/api/ready" in api
-    assert "HEALTHCHECK " in web and "http://127.0.0.1/" in web
+    assert "HEALTHCHECK " in web and "http://127.0.0.1:8080/" in web
     assert "COPY package.json package-lock.json ./" in web
     assert "RUN npm ci " in web and "npm install" not in web and "||" not in web
-    assert "-c constraints-docker.txt" in api and "pip check" in api
+    assert "--require-hashes -r requirements.lock" in api and "pip check" in api
+    assert "\nUSER app\n" in api and "\nUSER nginx\n" in web
+    registry = (backend / "app/vision/registry.py").read_text(encoding="utf8")
+    model = re.search(r"--checksum=sha256:[0-9a-f]{64} \\\s+(\S+)", api).group(1)
+    assert all(part in registry for part in model.rsplit("/", 1)), "The bundled model differs from the registry"
     requirements = (backend / "requirements.txt").read_text().splitlines()
     pins = (backend / "constraints-docker.txt").read_text().splitlines()
     direct = {re.match(r"[\w.-]+", line).group() for line in requirements if line and not line.startswith("#")}
     pinned = [line.split("==")[0] for line in pins if re.fullmatch(r"[\w.-]+==[\w.]+", line)]
     assert direct == set(pinned) and len(pinned) == len(direct), "Refresh the Docker constraints"
+    for name in ("requirements.lock", "requirements-dev.lock"):
+        lock = (backend / name).read_text(encoding="utf8")
+        # Every entry starts in the first column: name, optional extras, exact version, then its hashes.
+        entries = re.split(r"\n(?=\w)", lock.strip())
+        assert all(re.match(r"[\w.-]+(\[[\w,-]+\])?==\S+ \\\n    --hash=sha256:", entry) for entry in entries), name
+        locked = {re.sub(r"\[.*?\]", "", entry.split()[0]) for entry in entries}
+        assert {line for line in pins if "==" in line} <= locked, f"Refresh {name}"
 
     package = json.loads((frontend / "package.json").read_bytes())
     locked = json.loads((frontend / "package-lock.json").read_bytes())["packages"][""]
@@ -53,7 +64,9 @@ def check_compose(overrides):
                for v in api["volumes"])
     assert api["stop_grace_period"] in (("90s", "1m30s") if overrides else ("60s", "1m", "1m0s"))
     assert services["frontend"]["depends_on"]["backend"]["condition"] == "service_healthy"
-    for name, target, default in (("backend", 8000, 8000), ("frontend", 80, 8081)):
+    assert services["storage"]["user"] == "0" and services["storage"]["volumes"] == api["volumes"]
+    assert api["depends_on"]["storage"]["condition"] == "service_completed_successfully"
+    for name, target, default in (("backend", 8000, 8000), ("frontend", 8080, 8081)):
         service = services[name]
         assert Path(service["build"]["context"]).resolve() == (ROOT / name).resolve()
         port, = service["ports"]

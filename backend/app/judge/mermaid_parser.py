@@ -15,6 +15,7 @@ _OPENERS = [("[[", "]]"), ("((", "))"), ("([", "])"), ("[(", ")]"), ("{{", "}}")
             ("[", "]"), ("(", ")"), ("{", "}"), (">", "]")]
 _EDGE = re.compile(r"\s*(<)?(-{2,}>|={2,}>|-\.+->|-{2,}|={2,}|-\.+-)(?:\|([^|]*)\|)?\s*")
 _ID = re.compile(r"[A-Za-z_]\w*")
+_LABEL_START = re.compile(r"--\s+[^->|\s]")
 _SKIP = ("classdef", "style", "linkstyle", "subgraph", "end", "direction", "click", "%%")
 
 _KEYWORDS: dict[BlockKind, tuple[str, ...]] = {
@@ -78,6 +79,28 @@ def _parse_group(s: str, i: int):
         i = m.end()
 
 
+def _class_statement(line: str) -> tuple[list[str], str] | None:
+    """`class a,b name;` assigns a class to nodes. Split on spaces, so long input costs linear time."""
+    head, *rest = line.removesuffix(";").split() or [""]
+    if head != "class" or len(rest) < 2 or not all(re.fullmatch(r"[\w,]+", part) for part in rest) or "," in rest[-1]:
+        return None
+    return re.split(r"[,\s]+", " ".join(rest[:-1])), rest[-1]
+
+
+def _inline_labels(line: str) -> str:
+    """`A -- text --> B` means `A -->|text| B`. Each arrow is searched once, back to the previous `>`."""
+    *heads, tail = line.split("-->")
+    out = []
+    for head in heads:
+        start = head.rfind(">") + 1
+        mark = _LABEL_START.search(head, start)
+        if mark and head[-1].isspace():
+            out.append(f"{head[:mark.start()]}-->|{head[mark.end() - 1:].rstrip()}|")
+        else:
+            out.append(head + "-->")
+    return "".join(out) + tail
+
+
 def _clean(label: str) -> str:
     return re.sub(r"<br\s*/?>", " ", label).replace("\\n", " ").strip()
 
@@ -110,14 +133,14 @@ def parse_mermaid(source: str, title: str = "Untitled") -> tuple[SystemModel, li
                 continue
             issues.append(Issue(code="P001", message="Only `flowchart`/`graph` diagrams are supported.", line=lineno))
             break
-        m = re.match(r"class\s+([\w,\s]+?)\s+(\w+)\s*;?$", line)
-        if m:
-            for nid in re.split(r"[,\s]+", m.group(1)):
-                classes[nid] = m.group(2)
+        if assigned := _class_statement(line):
+            names, cls = assigned
+            for nid in names:
+                classes[nid] = cls
             continue
         if low.startswith(_SKIP):
             continue
-        line = re.sub(r"--\s+([^->|][^>]*?)\s+-->", r"-->|\1|", line)
+        line = _inline_labels(line)
         for stmt in [p for p in line.split(";") if p.strip()]:
             stmt = stmt.strip()
             res = _parse_group(stmt, 0)

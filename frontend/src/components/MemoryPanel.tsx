@@ -16,12 +16,18 @@ export function MemoryPanel({ refreshKey }: { refreshKey: unknown }) {
   const [items, setItems] = useState<MemoryItem[]>([])
   const [counts, setCounts] = useState<Record<string, number>>({})
   const [text, setText] = useState('')
+  const [error, setError] = useState('')
   const load = useCallback(() => {
     api.memory(kind).then(setItems).catch(() => setItems([]))
     api.memory().then((all) => setCounts(all.reduce<Record<string, number>>((a, m) => ({ ...a, [m.kind]: (a[m.kind] ?? 0) + 1 }), {}))).catch(() => {})
   }, [kind])
   useEffect(() => { void load() }, [load, refreshKey])
   const tab = TABS.find((t) => t.kind === kind)!
+  const change = async (action: () => Promise<unknown>, failed: string) => {
+    setError('')
+    try { await action(); load() } catch (e) { setError(`${failed} ${(e as Error).message}`) }
+  }
+  const addRule = async () => { await api.addMemory('procedural', text.trim()); setText('') }
 
   return (
     <div className="space-y-4">
@@ -56,11 +62,12 @@ export function MemoryPanel({ refreshKey }: { refreshKey: unknown }) {
         <div className="p-4">
           <p className="mb-3 text-sm text-graphite">{tab.help}</p>
           {kind === 'procedural' && (
-            <form className="mb-4 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (text.trim()) api.addMemory('procedural', text.trim()).then(() => { setText(''); void load() }) }}>
+            <form className="mb-4 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (text.trim()) void change(addRule, 'The rule was not saved.') }}>
               <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Add a rule, e.g. Always state the operating speed range" className="flex-1" aria-label="New rule" />
-              <button className="btn-primary" disabled={!text.trim()}><Icon name="plus" /> Add rule</button>
+              <button type="submit" className="btn-primary" disabled={!text.trim()}><Icon name="plus" /> Add rule</button>
             </form>
           )}
+          {error && <p role="alert" className="mb-3 text-sm text-fail">{error}</p>}
           <ul className="max-h-[420px] space-y-2 overflow-auto text-sm">
             {!items.length && <li className="rounded-xl border-2 border-dashed border-rule p-6 text-center text-graphite">Nothing stored here yet.{kind === 'procedural' && ' Tick “Remember as a rule” during a review, or add one above.'}</li>}
             {items.map((m) => (
@@ -70,7 +77,7 @@ export function MemoryPanel({ refreshKey }: { refreshKey: unknown }) {
                   <span className="block leading-snug">{m.text}</span>
                   <span className="text-xs text-graphite">{date(m.created_at)}</span>
                 </span>
-                {kind !== 'semantic' && <button className="rounded-md px-2 py-1 text-xs font-semibold text-fail hover:bg-failsoft" onClick={() => api.deleteMemory(m.id).then(load)}>Forget</button>}
+                {kind !== 'semantic' && <button className="rounded-md px-2 py-1 text-xs font-semibold text-fail hover:bg-failsoft" onClick={() => void change(() => api.deleteMemory(m.id), 'The entry was not deleted.')}>Forget</button>}
               </li>
             ))}
           </ul>
