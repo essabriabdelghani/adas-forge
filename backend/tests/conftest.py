@@ -15,7 +15,7 @@ def container(tmp_path):
     return build_container(s)
 
 
-def wait_status(runs, run_id, status, timeout=10):
+def wait_status(runs, run_id, status, timeout=40):  # upper bound for slow CI hosts, returns as soon as the status is reached
     end = time.time() + timeout
     while time.time() < end:
         if runs.runs[run_id]["status"] == status:

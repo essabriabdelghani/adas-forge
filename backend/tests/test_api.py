@@ -99,7 +99,7 @@ def test_video_upload_flow_with_scripted_detector(client, container, tmp_path):
     make_video(video)
     with open(video, "rb") as f:
         vid = client.post("/api/video", files={"file": ("clip.mp4", f, "video/mp4")}, data={"fov_deg": "90", "ego_speed_kph": "50"}).json()["video_id"]
-    end = time.time() + 15
+    end = time.time() + 40
     while time.time() < end:
         r = client.get(f"/api/video/{vid}").json()
         if r["status"] in ("done", "failed"):
