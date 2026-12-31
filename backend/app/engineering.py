@@ -164,9 +164,15 @@ class EngineeringStore(ExecutionLog, VideoHistory):
             if changed.rowcount != 1:
                 raise RunConflict("The review is no longer current. Reload the run.")
             current = db.execute("SELECT snapshot FROM runs WHERE id=?", (rid,)).fetchone()
-            reviewed = json.loads(current["snapshot"]).get("evidence_ids", {})
+            snapshot = json.loads(current["snapshot"])
+            reviewed = snapshot.get("evidence_ids", {})
             if reviewed.get("gate") != decision["gate_id"]:
                 raise RunConflict("The reviewed evidence changed. Reload the run.")
+            if selection := decision.get("video"):
+                try:
+                    reviewed["video"] = self.review_event(db, rid, snapshot, selection)
+                except ValueError as exc:
+                    raise RunConflict("Video, event or requirement does not match this review.") from exc
             row = db.execute("""INSERT INTO reviews(run_id,revision,created_at,reviewer,decision,request,reviewed_evidence)
                                 VALUES(?,?,?,?,?,?,?)""",
                              (rid, decision["revision"], time.time(), decision["reviewer"],
@@ -243,6 +249,7 @@ class EngineeringStore(ExecutionLog, VideoHistory):
             data.update(dict(current))
             data["executions"] = self.executions(rid, db)
             data["videos"] = self.revision_videos(db, rid)
+            data["video_manifest"] = self.artifact_manifest(db, rid)
             data["snapshot"] = json.loads(data["snapshot"])
             data["snapshot"]["recoveries"] = data["recoveries"]
             data["snapshot"]["status"] = data["status"]
@@ -259,9 +266,11 @@ class EngineeringStore(ExecutionLog, VideoHistory):
             for row in db.execute("SELECT * FROM evidence WHERE run_id=? ORDER BY id", (rid,)):
                 revisions[row["revision"]]["evidence"].append({**dict(row), "payload": json.loads(row["payload"])})
             for row in db.execute("SELECT * FROM reviews WHERE run_id=? ORDER BY id", (rid,)):
+                reviewed = json.loads(row["reviewed_evidence"])
+                video = reviewed.pop("video", None)
                 revisions[row["revision"]]["reviews"].append({
                     **dict(row), "request": json.loads(row["request"]),
-                    "reviewed_evidence": json.loads(row["reviewed_evidence"]),
+                    "reviewed_evidence": reviewed, "video_evidence": video,
                     "final_evidence": json.loads(row["final_evidence"]) if row["final_evidence"] else None})
             data["revisions"] = list(revisions.values())
             return data

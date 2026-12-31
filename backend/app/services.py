@@ -55,6 +55,9 @@ class RunService:
     @admitted
     def review(self, run_id: str, decision: dict) -> None:
         d = ReviewDecision.model_validate(decision)
+        # Validate new submissions here so previously claimed reviews can still resume.
+        if d.decision == "reject" and not (d.feedback or "").strip():
+            raise ValueError("Explain why the revision was rejected.")
         guard(d.model_dump(mode="json"))
         snap = self.snapshot(run_id)
         if snap["status"] != "waiting_review" or snap["revision"] != d.revision:

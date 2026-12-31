@@ -79,7 +79,8 @@ export interface Health {
   status: string; llm: string; embeddings: string; checkpoints: string
   review_token_required: boolean; video_max_seconds: number; video_max_mb: number
 }
-export interface Decision { gate_id: number; reviewer: string; revision: number; decision: 'approve' | 'edit' | 'reject' | 'request_changes'; requirements?: Requirement[]; feedback?: string; save_as_rule?: boolean }
+export interface VideoSelection { video_id: string; event_id: string; requirement_uid?: string; requirement_version?: number }
+export interface Decision { gate_id: number; reviewer: string; revision: number; decision: 'approve' | 'edit' | 'reject' | 'request_changes'; requirements?: Requirement[]; feedback?: string; save_as_rule?: boolean; video?: VideoSelection }
 
 export type Policy = 'always' | 'conditional'
 export interface ReqVerdict { req_id: string; requirement_uid: string; version: number; status: 'verified' | 'failed' | 'incomplete' | 'not_simulable'; detail: string; scenario_ids: string[] }
@@ -134,6 +135,7 @@ export interface VideoResult {
   video_sha256: string | null; dataset: NexarClip | null; model_info: { id?: string; confidence?: number }
   processing: {
     nominal_sample_fps?: number; truncated?: boolean; experimental_path_check?: boolean; phase?: string
+    timestamp_source?: string; uneven_pts?: boolean; decoded_frames?: number; stride?: number
     output?: { codec: string; frames: number; width: number; height: number; bytes: number; sha256: string }
   }
   revision_ref: { run_id: string; revision: number; status_at_start: string; requirements: Requirement[] } | null
@@ -148,16 +150,24 @@ export interface VideoResult {
 }
 
 export interface RunSummary { id: string; title: string; status: RunStatus; revision: number; created_at: number }
+interface Artifact { name: string; url: string; sha256: string | null }
+interface Artifacts { source: Artifact; analysis: Artifact; processed: Artifact | null }
+interface FrozenVideo {
+  video_id: string; revision: number; artifacts: Artifacts; model: VideoResult['model_info']
+  event: RoadEvent; requirement: RoadEvent['requirements'][number] | null; observations: VideoFrame[]
+}
 export interface EngineeringHistory {
   videos: VideoRecord[]
+  video_manifest?: { entries: {video_id: string; revision: number; artifacts: Artifacts}[] }
   id: string; source: string; snapshot: Snapshot
   revisions: {
     revision: number; created_at: number; origin: string; requirements: Requirement[]
-    provenance: { model?: string; reviewer?: string }
+    provenance: { model?: string; reviewer?: string; review_id?: number; input_revision?: number; video?: VideoSelection }
     changes: { uid: string; id: string; version: number; action: string; fields: Record<string, { before: unknown; after: unknown }> }[]
     evidence: { id: number; stage: string; payload: { checks?: { rule: string; passed: boolean }[]; outcomes?: ScenarioOutcome[] } }[]
     reviews: { id: number; reviewer: string; decision: string; outcome: string; created_at: number; finished_at: number | null
-      resulting_revision: number | null; reviewed_evidence: Record<string, number>; final_evidence: Record<string, number> | null; request: { feedback?: string } }[]
+      resulting_revision: number | null; reviewed_evidence: Record<string, number>; final_evidence: Record<string, number> | null
+      video_evidence?: FrozenVideo | null; request: { feedback?: string; video?: VideoSelection | null } }[]
   }[]
 }
 

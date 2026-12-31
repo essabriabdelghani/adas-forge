@@ -5,6 +5,8 @@ import math
 import statistics
 import hashlib
 import time
+from collections import deque
+from collections.abc import Iterable
 from contextlib import closing as release_stream
 from pathlib import Path
 from typing import Callable
@@ -42,7 +44,7 @@ def select_lead(dets: list[Detection], corridor: float = 0.2) -> int | None:
     return best
 
 
-def closing_speed(track: list[tuple[float, float]], t: float, window: float = 1.0) -> float | None:
+def closing_speed(track: Iterable[tuple[float, float]], t: float, window: float = 1.0) -> float | None:
     """Vitesse de rapprochement (m/s) par régression linéaire de la distance sur la dernière seconde."""
     pts = [(tt, d) for tt, d in track if t - window - 1e-9 <= tt <= t]
     if len(pts) < 4:
@@ -73,7 +75,7 @@ def analyze_video(path: Path, detector: Detector, params: VideoParams, max_secon
             "unavailable": ["calibrated range", "actual brake signal", "lane geometry", "friction"],
             "ttc_cap_s": TTC_CAP}
     frames = []
-    distances = []
+    distances = deque()
     tracker = None
     previous = None
     limit = params.confidence if params.confidence is not None else model.get("confidence", 0)
@@ -105,6 +107,8 @@ def analyze_video(path: Path, detector: Detector, params: VideoParams, max_secon
                         distances.clear()
                     smooth = raw if not distances else 0.6 * raw + 0.4 * distances[-1][1]
                     distances.append((t, smooth))
+                    while distances[0][0] < t - meta["speed_window_s"] - 1e-9:
+                        distances.popleft()
                     velocity = closing_speed(distances, t, meta["speed_window_s"])
                     row.distance_m = round(smooth, 3)
                     if velocity is not None:

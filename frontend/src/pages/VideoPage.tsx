@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useVideo } from '../lib/useVideo'
 import { api } from '../api'
 import { VideoChart } from '../components/VideoChart'
 import { VideoEvidence } from '../components/VideoEvidence'
@@ -6,7 +7,8 @@ import { DetectorPicker } from '../components/DetectorPicker'
 import { Card, Stat } from '../components/ui/Card'
 import { Icon } from '../components/ui/Icon'
 import { Segmented } from '../components/ui/Segmented'
-import type { Run } from '../lib/nav'
+import { selectionKey } from '../components/ReviewVideos'
+import type { Run, View } from '../lib/nav'
 import type { Health, AebState, VideoFrame, VideoParams, VideoResult, DetectorName, VideoRecord, NexarClip } from '../types'
 
 const DEFAULT_AEB = { ttc_threshold_s: 1.6, sensor_latency_s: 0.1, actuation_delay_s: 0.15, brake_decel_mps2: 8 }
@@ -29,7 +31,7 @@ function frameAt(frames: VideoFrame[], t: number): VideoFrame | null {
   return ans >= 0 ? frames[ans] : null
 }
 
-function Player({ id, result }: { id: string; result: VideoResult }) {
+function Player({ id, result, review }: { id: string; result: VideoResult; review?: (event: string) => void }) {
   const video = useRef<HTMLVideoElement>(null), canvas = useRef<HTMLCanvasElement>(null)
   const [now, setNow] = useState(0)
   const output = result.processing.output
@@ -123,7 +125,7 @@ function Player({ id, result }: { id: string; result: VideoResult }) {
         <VideoChart frames={result.frames} duration={dur} title="Estimated target distance" unit="m" yMax={60} valueOf={(f) => f.distance_m} now={now} onSeek={seek} />
       </div>
       {cur && <p className="readout rounded-lg bg-cockpit-2 px-3 py-2 text-sm text-cockpit-text">Sample at {cur.t.toFixed(2)} s · {cur.track_id != null ? `track #${cur.track_id}` : 'no lead track'} · {cur.distance_m !== null ? `estimated gap ${cur.distance_m.toFixed(1)} m` : 'gap unavailable'} · {cur.ttc_s !== null ? `estimated TTC ${estimateTtc(cur.ttc_s)}` : 'TTC unavailable'}</p>}
-      <VideoEvidence result={result} onSeek={seek} />
+      <VideoEvidence result={result} onSeek={seek} onReview={review} />
     </div>
   )
 }
@@ -165,15 +167,14 @@ function ReplayDecision({ result }: { result: VideoResult }) {
   </section>
 }
 
-export function VideoPage({ run, health }: { run: Run; health: Health | null }) {
+export function VideoPage({ run, health, go }: { run: Run; health: Health | null; go: (view: View) => void }) {
   const snap = run.snap
   const verified = snap && ['waiting_review', 'completed'].includes(snap.status) ? snap.verification?.params : null
   const [useVerified, setUseVerified] = useState(true)
   const [file, setFile] = useState<File | null>(null)
   const [ego, setEgo] = useState(50), [fov, setFov] = useState(90), [offset, setOffset] = useState(0)
   const [lane, setLane] = useState<'ego' | 'any'>('ego'), [detector, setDetector] = useState<DetectorName>('yolox_tiny')
-  const [videoId, setVideoId] = useState<string | null>(null)
-  const [result, setResult] = useState<VideoResult | null>(null)
+  const { videoId, current, result, selectVideo, pending, pollError, failure } = useVideo()
   const [error, setError] = useState<string | null>(null)
   const [drag, setDrag] = useState(false)
   const [clip, setClip] = useState('')
@@ -182,7 +183,8 @@ export function VideoPage({ run, health }: { run: Run; health: Health | null }) 
   const [fps, setFps] = useState(5), [confidence, setConfidence] = useState(.35), [confirm, setConfirm] = useState(3)
   const [submitting, setSubmitting] = useState(false)
   const aeb = useMemo(() => (verified && useVerified ? { ...DEFAULT_AEB, ...verified } : DEFAULT_AEB), [verified, useVerified])
-  const busy = submitting || (!!videoId && (!result || result.status === 'queued' || result.status === 'running'))
+  const busy = submitting || pending
+  const progress = submitting ? 0 : Math.round((current?.progress ?? 0) * 100)
 
   useEffect(() => {
     api.nexarClips().then(setClips).catch(e => setError(e.message))
@@ -192,24 +194,7 @@ export function VideoPage({ run, health }: { run: Run; health: Health | null }) 
     let active = true
     api.recentVideos().then(rows => { if (active) setHistory(rows) }).catch(e => { if (active) setError(e.message) })
     return () => { active = false }
-  }, [result?.status])
-
-  useEffect(() => {
-    if (!videoId) return
-    let stop = false
-    let timer: number
-    const tick = async () => {
-      try {
-        const r = await api.getVideo(videoId)
-        if (stop) return
-        setResult(r)
-        if (r.status === 'failed' || r.status === 'interrupted') setError(r.error ?? 'The analysis stopped.')
-        if (r.status === 'queued' || r.status === 'running') timer = window.setTimeout(tick, 700)
-      } catch (e) { if (!stop) { setError((e as Error).message); setVideoId(null); setResult(null) } }
-    }
-    void tick()
-    return () => { stop = true; window.clearTimeout(timer) }
-  }, [videoId])
+  }, [result?.status, result?.id])
 
   const start = async () => {
     if ((!file && !clip) || busy) return
@@ -218,16 +203,22 @@ export function VideoPage({ run, health }: { run: Run; health: Health | null }) 
       return
     }
     setSubmitting(true)
-    setError(null); setResult(null); setVideoId(null)
+    setError(null)
     const p: VideoParams = { ego_speed_kph: ego, fov_deg: fov, lane_mode: lane, quality: 'fast', detector,
       closing_offset_kph: offset, sample_fps: fps, confidence, confirm_frames: confirm, ...aeb,
       ...(snap && verified && useVerified ? { run_id: snap.id, revision: snap.revision } : {}) }
-    try { setVideoId((await (clip ? api.analyzeNexar(clip, p) : api.uploadVideo(file!, p))).video_id) }
+    try { selectVideo((await (clip ? api.analyzeNexar(clip, p) : api.uploadVideo(file!, p))).video_id) }
     catch (e) { setError((e as Error).message) }
     finally { setSubmitting(false) }
   }
-  const done = result?.status === 'done' && videoId
+  const done = result?.status === 'done'
   const s = result?.summary
+  const review = result && snap?.pending_review && result.revision_ref?.run_id === snap.id &&
+    result.revision_ref.revision === snap.revision && !result.processing.experimental_path_check
+    ? (event_id: string) => {
+      sessionStorage.setItem(selectionKey(snap.id, snap.revision), JSON.stringify({ video_id: result.id, event_id }))
+      go('review')
+    } : undefined
 
   return (
     <div className="space-y-5">
@@ -236,7 +227,7 @@ export function VideoPage({ run, health }: { run: Run; health: Health | null }) 
           <div className="space-y-3 p-5 text-sm">
             {!!history.length && <label className="block font-semibold">Saved analyses
               <select className="mt-1 w-full" disabled={busy} value={videoId ?? ''} onChange={e => {
-                setError(null); setResult(null); setVideoId(e.target.value || null)
+                setError(null); selectVideo(e.target.value || null)
               }}>
                 <option value="">Open a previous result</option>
                 {history.map(h => <option key={h.id} value={h.id}>{h.filename} · {h.status} · {new Date(h.created_at * 1000).toLocaleString()}{h.revision ? ` · r${h.revision}` : ''}</option>)}
@@ -300,15 +291,19 @@ export function VideoPage({ run, health }: { run: Run; health: Health | null }) 
             <button className="btn-primary w-full" disabled={(!file && !clip) || busy} onClick={start}>{busy ? 'Analysing…' : <>Analyse the video <Icon name="play" /></>}</button>
             {busy && <p role="status" className="text-sm">
               {submitting ? (file ? 'Uploading and checking video…' : 'Opening clip…') :
-                result?.processing.phase === 'render' ? 'Encoding processed MP4…' : 'Analyzing video…'}
-              {' '}{videoId && Math.round((result?.progress ?? 0) * 100) + '%'}
+                current?.processing.phase === 'render' ? 'Encoding processed MP4…' : 'Analyzing video…'}
+              {' '}{!submitting && videoId && progress + '%'}
             </p>}
-            {busy && videoId && <button className="btn-quiet" onClick={() => api.interruptVideo(videoId).catch(e => setError(e.message))}>Stop analysis</button>}
+            {pending && current && videoId && <button className="btn-quiet" onClick={() => api.interruptVideo(videoId).catch(e => setError(e.message))}>Stop analysis</button>}
             {busy && (
-              <div role="progressbar" aria-valuenow={Math.round((result?.progress ?? 0) * 100)} className="h-2 overflow-hidden rounded-full bg-mist">
-                <div className="h-full rounded-full bg-gradient-to-r from-code to-radar transition-all" style={{ width: `${Math.max(4, Math.round((result?.progress ?? 0) * 100))}%` }} />
+              <div role="progressbar" aria-valuenow={progress} className="h-2 overflow-hidden rounded-full bg-mist">
+                <div className="h-full rounded-full bg-gradient-to-r from-code to-radar transition-all" style={{ width: `${Math.max(4, progress)}%` }} />
               </div>
             )}
+            {pollError && <div role="alert" className="break-words rounded-xl bg-signalsoft p-3 text-sm">
+              {pollError} <button className="btn-quiet" disabled={submitting} onClick={() => selectVideo(videoId)}>Retry status</button>
+            </div>}
+            {failure && <p role="alert" className="text-sm text-fail">{failure}</p>}
             {error && <p role="alert" className="rounded-xl border border-fail/40 bg-failsoft p-3 text-sm text-fail">{error}</p>}
           </div>
         </Card>
@@ -317,7 +312,7 @@ export function VideoPage({ run, health }: { run: Run; health: Health | null }) 
       {done && result && s && (
         <>
           <p className="rounded-xl border border-signal/60 bg-signalsoft p-3 text-sm">
-            <strong role="status">Analysis complete · {result.filename}. </strong>
+            <strong role="status">{current ? 'Analysis complete' : 'Previous completed analysis'} · {result.filename} · {result.id.slice(0, 8)}. </strong>
             {result.processing.truncated && `Partial clip through ${result.duration_s.toFixed(2)} s. `}Distances and TTC use assumed object widths and camera geometry.
             Brake requests are replay predictions. The first eligible simulation uses an estimated gap and assumed ego speed.
             Video evidence cannot approve requirements.
@@ -353,7 +348,7 @@ export function VideoPage({ run, health }: { run: Run; health: Health | null }) 
             </Card>
           )}
           {s.notes.map((n) => <p key={n} className="flex gap-2 rounded-xl border border-signal/60 bg-signalsoft p-3 text-sm"><Icon name="info" className="mt-0.5 h-4 w-4 shrink-0 text-[#9A6500]" />{n}</p>)}
-          <section className="cockpit"><p className="flex items-center gap-2 border-b border-cockpit-line px-5 py-3 font-display text-[15px] font-bold text-white"><Icon name="film" className="h-4 w-4 text-radar" />Video evidence<span className="ml-auto flex gap-3 font-sans text-xs font-normal text-cockpit-dim"><span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-[#3DD6A0]" />clear</span><span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-signal" />warning</span><span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-[#FF5A47]" />braking</span></span></p><div className="p-5"><Player key={videoId} id={videoId} result={result} /></div></section>
+          <section className="cockpit"><p className="flex items-center gap-2 border-b border-cockpit-line px-5 py-3 font-display text-[15px] font-bold text-white"><Icon name="film" className="h-4 w-4 text-radar" />Video evidence<span className="ml-auto flex gap-3 font-sans text-xs font-normal text-cockpit-dim"><span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-[#3DD6A0]" />clear</span><span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-signal" />warning</span><span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-[#FF5A47]" />braking</span></span></p><div className="p-5"><Player key={result.id} id={result.id} result={result} review={review} /></div></section>
         </>
       )}
     </div>

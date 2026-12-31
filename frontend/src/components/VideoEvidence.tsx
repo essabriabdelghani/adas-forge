@@ -4,7 +4,9 @@ import type { VideoResult } from '../types'
 const time = (s: number | null) => s === null ? 'unavailable' : `${s.toFixed(2)} s`
 const readable = (label: string) => label.replace(/_/g, ' ')
 
-export function VideoEvidence({ result, onSeek }: { result: VideoResult; onSeek?: (t: number) => void }) {
+export function VideoEvidence({ result, onSeek, onReview }: {
+  result: VideoResult; onSeek?: (t: number) => void; onReview?: (event: string) => void
+}) {
   const { revision_ref: ref, dataset, validation, model_info, processing, events, params } = result
   const score = validation.nexar
   if (!result.video_sha256) return <p className="text-sm text-cockpit-dim">Legacy analysis. No stored source hash or event provenance.</p>
@@ -12,7 +14,7 @@ export function VideoEvidence({ result, onSeek }: { result: VideoResult; onSeek?
     <section className="space-y-3 border-t border-cockpit-line pt-4 text-sm text-cockpit-text">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-display text-base font-bold text-white">Event review · {result.filename}</h3>
-        <a className="text-radar underline" href={api.videoEvidence(result.id)} download={`analysis-${result.id}.json`}>Download evidence</a>
+        <a className="text-radar underline" href={api.videoEvidence(result.id, !!processing.output)} download={`analysis-${result.id}.json`}>Download evidence</a>
       </div>
       <p>{validation.detections} detections · {validation.tracks} tracks · {validation.internal_missing_samples} missed samples within tracks · {events.filter(e => e.scenario_id).length} candidate matches</p>
       {processing.experimental_path_check && <p className="font-semibold text-white">Experimental path check · simulated requests may be deferred. Requires engineering review.</p>}
@@ -24,6 +26,8 @@ export function VideoEvidence({ result, onSeek }: { result: VideoResult; onSeek?
       <details className="break-all rounded-lg bg-cockpit-2 p-3 text-xs text-cockpit-dim">
         <summary className="cursor-pointer font-semibold text-white">Source and assumptions</summary>
         <p className="mt-2">Video SHA-256 · {result.video_sha256}</p>
+        <p>Analysis · {result.id} · {processing.timestamp_source ?? 'Clock unavailable'}</p>
+        {processing.uneven_pts && <p>Uneven presentation intervals. Sampling stride is {processing.stride} frames. Time between samples varies.</p>}
         <p>Detector · {model_info.id} · threshold {model_info.confidence} · {processing.nominal_sample_fps?.toFixed(2)} nominal samples/s</p>
         <p>Assumed ego {params.ego_speed_kph} km/h · field of view {params.fov_deg}° · replay offset {params.closing_offset_kph} km/h · {params.confirm_frames} confirmations</p>
         <p>Trigger below {params.ttc_threshold_s} s · latency {params.sensor_latency_s} s · actuation delay {params.actuation_delay_s} s · deceleration {params.brake_decel_mps2} m/s²</p>
@@ -50,6 +54,9 @@ export function VideoEvidence({ result, onSeek }: { result: VideoResult; onSeek?
               {onSeek ? <button type="button" onClick={() => onSeek(e.anchor_s)} className="text-radar underline">Seek to frame {e.anchor_frame} at {time(e.anchor_s)}</button>
                 : <p>Anchor frame {e.anchor_frame} at {time(e.anchor_s)}</p>}
               <p>{e.evidence}</p>
+              {onReview && <button type="button" className="btn-glow" onClick={() => onReview(e.id)}>
+                Review event {e.id}
+              </button>}
               <p>{e.match}</p>
               {!e.proposed_id && e.geometry && <p>{e.geometry}</p>}
               <p className="text-xs text-cockpit-dim break-words">Supporting frames · {e.frames.join(', ')}</p>

@@ -192,8 +192,8 @@ export default function App() {
           {view === 'agents' && <AgentsPage run={run} go={setView} />}
           {view === 'review' && <ReviewPage run={run} go={setView} tokenRequired={health?.review_token_required} />}
           {view === 'verify' && <VerifyPage run={run} scenario={scenario} setScenario={setScenario} />}
-          {view === 'video' && <VideoPage run={run} health={health} />}
-          {view === 'trace' && <RevisionHistory run={run} />}
+          {view === 'video' && <VideoPage run={run} health={health} go={setView} />}
+          {view === 'trace' && <RevisionHistory run={run} go={setView} />}
           {view === 'trace' && (hasReqs
             ? <TraceView snap={snap} />
             : <EmptyState icon="link" title="Nothing to trace yet" text="Requirements, the scenarios that verify them and the blocks that satisfy them are linked here once a run has produced a draft." />)}

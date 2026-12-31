@@ -1,111 +1,180 @@
 # ADAS-Forge
-![Démo AEB](docs/aeb-cars.svg)
 
-**Generate versioned ADAS requirements, inspect the executed checks and record a human decision.**
+![AEB scenario illustration](docs/aeb-cars.svg)
 
-See [Review, video export and Windows instructions](docs/review-and-video.md) for the complete workflow, optional reviewer token and local Chrome checks.
+**Trace a braking requirement from a system diagram to a human decision.** ADAS-Forge drafts versioned requirements, runs deterministic checks, and lets a reviewer examine a real road video alongside a longitudinal braking model. The reviewer can attach a specific observation to an edit and retrieve the supporting evidence after restart.
 
-See [Engineering history and verification](docs/engineering-history.md) for the review API, evidence scope and SQLite storage. [Execution history and recovery](docs/engineering-history.md#execution-history-and-recovery) explains how to inspect retries and resume interrupted workers.
+[Windows demo and presentation script](docs/p06-demo.md) · [Verification results](docs/p06-verification.md) · [AEB equations and scenarios](docs/aeb-physics.md) · [Engineering history](docs/engineering-history.md)
 
-The [P0.3 agent reliability audit](docs/p03-agent-reliability-acceptance.md) records the acceptance checks, test results and remaining limitations.
+> **Scope and safety**
+>
+> This is an offline engineering workbench. It sends no commands to a vehicle. Monocular range, closing speed and TTC depend on assumptions. A modeled outcome or a human approval provides no guarantee of collision avoidance, vehicle validation or automotive safety certification.
 
-Draw (or paste) a Mermaid block diagram of an automotive function such as AEB. A LangGraph pipeline parses it, drafts requirements with an LLM, has a **deterministic judge** check them, then **pauses for your review**. Engineering history records your edits, decisions and comments. You can also save feedback as a rule for later drafts. An AEB simulator lets you check the physics behind a requirement.
+## A worked example
 
-The built-in mock supports offline workflow tests. Live providers and uncached video detectors require separate setup.
+A 19-second Nexar dashcam recording produced **378 detections, 95 local tracks and one eligible projection** in a verified run. The reviewer followed event E001 to the TTC requirement, edited its rationale, inspected fresh checks and took a separate approval action in a disposable test.
 
-For shutdown, storage checks, request IDs and deployment, see the [operations guide](docs/production-quality.md) and [local verification record](docs/production-quality-verification.md).
+| Observation from clip 00171 | Interpretation |
+|---|---|
+| Track 6, frame 234 at 7.800 s | Anchor for the event and the constant-target-speed projection |
+| Request at 9.400 s, replay onset at 9.600 s | Controller response to sampled, delayed camera estimates |
+| Projected onset at 11.210 s | Independent solver prediction from a 7.429 m estimated gap and 44.61 km/h inferred target speed |
+| Matched speed with 2.045 m remaining | Modeled result under the recorded assumptions. No physical brake signal was available. |
 
-## Quick start
-[Architecture](docs/architecture.md) · [Interface](docs/ui-ux-design.md) · [AEB equations, scenarios and validation](docs/aeb-physics.md)
+A second real recording, 00208, produced a replay request but no eligible projection. Its anchor geometry failed the longitudinal check. These two observations show how the application handles different inputs. They do not measure detector accuracy.
 
-```bash
-# Backend (Python 3.11+)
-cd backend && python -m venv .venv && source .venv/bin/activate
-pip install -r requirements-dev.txt
-python -m pytest -q                      # offline tests using temporary storage
-python -m uvicorn app.main:app --reload --no-access-log  # http://localhost:8000/docs
+## Architecture
 
-# Frontend (Node 20+), in another terminal
-cd frontend && npm ci && npm run dev   # http://localhost:5173
+```mermaid
+flowchart LR
+    Engineer[Engineer] --> UI[React workbench]
+    UI <-->|HTTP and SSE| API[FastAPI]
+    API --> Runs[Run service]
+    API --> Video[Video service]
+    Runs --> Graph[LangGraph]
+    Graph --> Writer[Offline writer or LiteLLM]
+    Graph --> Judge[Validation and AEB checks]
+    Graph --> Gate[Human review gate]
+    Gate -->|Decision and revision| DB[(Engineering history)]
+    Runs --> DB
+    Video -->|Completed analysis| DB
+    Video --> Media[(Source and processed media)]
+    Graph --> Checkpoints[(Checkpoints)]
+    Graph --> Memory[(Retrieval memory)]
+    DB -->|Evidence and history| API
 ```
 
-With a running Linux engine, follow the [Compose checks](docs/production-quality.md#local-compose-deployment) before opening http://127.0.0.1:8081. The configuration has passed static checks. Container execution still needs verification.
+- **Frontend** — React 18, TypeScript, Vite, Tailwind, React Flow and Mermaid. [App](frontend/src/App.tsx) coordinates the diagram, agent timeline, Review, Verification, Video replay, Traceability, Exports and memory views. [useRun](frontend/src/lib/useRun.ts) reconciles server events and snapshots. [useVideo](frontend/src/lib/useVideo.ts) manages status polling, retries and tab-local selection.
+- **Backend** — Python, FastAPI, Pydantic, LangGraph and SQLite. [Application lifespan](backend/app/main.py) owns the [dependency container](backend/app/deps.py). The run and video services share [worker admission and shutdown](backend/app/workers.py). Use one local server process. Video concurrency is limited to two jobs per service.
+- **Engineering** — The [graph](backend/app/graph/builder.py) parses the diagram, checks the model, retrieves context and drafts requirements. The [judge](backend/app/judge) checks requirements, executes applicable AEB tests and explores adverse scenarios. A generated draft can be revised before the gate. A person decides whether to approve the reviewed revision.
+- **Storage** — Under `DATA_DIR`, `engineering.db` records runs, revisions, evidence, reviews, executions, simulations and video jobs. `checkpoints.db` stores graph progress with SQLite checkpointing. `memory.db` holds retrieval knowledge, memories and saved rules. Uploaded inputs and processed files live under `videos/{video_id}`. Back up the complete directory after stopping writers.
 
-### Use a real (free) LLM
+### Perception, replay and simulation
 
-Create a local `backend/.env` and set the provider key and model. `LLM_PROVIDER=auto` switches from the mock to the real model as soon as a key is present.
+```mermaid
+flowchart TD
+    Upload[Upload or indexed clip] --> Clock[Validate and decode presentation timestamps]
+    Clock --> Tiny[YOLOX Tiny via ONNX Runtime]
+    Tiny --> Tracking[Per-class detections and local tracks]
+    Tracking --> Estimate[Lead selection and estimated closure]
+    Estimate --> Replay[Delayed TTC controller]
+    Replay --> Events[Event intervals and supporting observations]
+    Events --> Eligible{Projection eligible?}
+    Eligible -->|Yes| Physics[Longitudinal sensitivity case]
+    Eligible -->|No| Reason[Record reason for withholding]
+    Physics --> Evidence[Stored analysis]
+    Reason --> Evidence
+    Evidence --> MP4[Render and verify H.264 MP4]
+    MP4 --> Review[Select event and requirement for review]
+```
 
-| Option | Setup |
+1. The [upload route](backend/app/api/routes.py) checks parameters, extension, size, container signature and a decoded image. [PyAV](backend/app/vision/frames.py) uses presentation timestamps relative to the first frame. A nominal frame stride determines which images reach the detector. On variable-rate sources the time between samples varies. Missing or non-increasing timestamps fail explicitly.
+2. [YOLOX](backend/app/vision/detector.py) fits BGR pixels onto a padded canvas, runs float32 inference on CPU, decodes boxes, filters road classes and applies class-specific nonmaximum suppression. The analysis records model SHA-256, runtime and settings. [Tracking](backend/app/vision/tracking.py) uses same-class overlap and bounded centre prediction. Occlusion can break an identity.
+3. The [analyzer](backend/app/vision/analyzer.py) estimates distance from apparent width and horizontal field of view. It fits recent distances on the same lead track to estimate closure. The [controller](backend/app/vision/controller.py) consumes distinct delayed readings. A lead change or missing reading resets confirmation. The request and simulated actuation can occur on different ticks.
+4. [Event logic](backend/app/vision/events.py) retains the interval, track, source frames, anchor, uncertainty and candidate assessments. Eligible events automatically run the [solver](backend/app/judge/aeb_sim.py) using an estimated gap and a constant target speed. The saved case includes its scenario, metrics and baseline comparison. Extra assumed closure affects replay only.
+5. The [renderer](backend/app/vision/render.py) decodes the source again and checks frame indices and timing before encoding a silent H.264 MP4. It verifies packet timestamps and durations. Source and output retrieval check available digests. Playback supports HTTP range requests.
+
+### Review and traceability
+
+For evidence-linked work, **open a pending AEB revision before uploading**. Keep its simulation parameters selected. An unlinked upload cannot be retroactively attributed to that revision.
+
+- Expand an event and choose **Review event**. Select an associated requirement when available. The proposed rationale uses that observation and explains the uncertainty. **Add note to editable draft** inserts it locally. **Improve manually** opens the general editor. Neither action publishes a change.
+- **Request changes** holds the current revision. **Reject and send back to the agent** asks for a redraft. Both require a reason. Saving edits creates a new version and reruns checks. **Approve revision** is a separate action and is unavailable while editing or blocked. Wait for the durable outcome.
+- [SQLite history](backend/app/engineering.py) checks the current gate and [resolves selected video evidence](backend/app/vision/history.py) in the review transaction. A snapshot preserves the event, track, supporting observations, linked UID/version, parameters and simulation. The edited revision references its source decision. Earlier footage remains evidence for the original revision.
+- In **Traceability**, expand the input and resulting revisions. Download history JSON and the separate source, analysis and processed artifacts. The manifest identifies the exact analysis bytes and available media hashes. Missing historical provenance remains explicitly unavailable. Tab-local drafts are temporary. The reviewer token field is never saved with the draft.
+
+## Run on Windows
+
+Use Python 3.11, Node 22, npm and a current H.264-capable browser. The tested setup uses CPU inference, offline text drafting and local files. Docker and provider keys are optional. The [demo guide](docs/p06-demo.md) lists verified hashes, attribution, exact setup and recovery steps.
+
+On a clean checkout, from the repository root
+
+```powershell
+Set-Location backend
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt -c constraints-docker.txt
+Set-Location ..\frontend
+npm.cmd ci
+```
+
+Place authorized [Tiny weights](https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.onnx) at `backend/data/models/yolox_tiny.onnx`. For the rehearsed example use `backend/data/nexar/collision/00171.mp4`. The [Nexar dataset](https://huggingface.co/datasets/nexar-ai/nexar_collision_prediction) is credited to Nexar Inc., Daniel C. Moura and Orly Zvitia, 2025. Follow the [license](https://huggingface.co/datasets/nexar-ai/nexar_collision_prediction/blob/main/LICENSE). Weights and footage are excluded from Git.
+
+**Terminal A** — from the repository root
+
+```powershell
+Set-Location backend
+$env:LLM_PROVIDER = 'mock'
+$env:EMBEDDING_PROVIDER = 'hash'
+$env:CHECKPOINT_BACKEND = 'sqlite'
+$env:HITL_POLICY = 'always'
+$env:NEXAR_MODE = 'off'
+$env:VISION_ALLOW_DOWNLOAD = 'false'
+$env:DATASET_DIR = (Resolve-Path .\data).Path
+$env:DATA_DIR = [IO.Path]::GetFullPath((Join-Path (Get-Location) '..\data\demo-p06'))
+.\.venv\Scripts\python.exe -B -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log
+```
+
+**Terminal B** — from the repository root
+
+```powershell
+Set-Location frontend
+$env:VITE_PROXY_TARGET = 'http://127.0.0.1:8000'
+npm.cmd run dev -- --host 127.0.0.1 --port 5173 --strictPort
+```
+
+**Ready check** — in a third terminal
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/api/health
+Invoke-RestMethod http://127.0.0.1:5173/api/ready
+```
+
+Open [the workbench](http://127.0.0.1:5173/). Choose **Run the AEB demo**, leave the draft pending, and open **Video replay**. Upload 00171 with Tiny, 50 km/h, 120° FOV, zero offset, ego lane, 5 samples/s, confidence 0.35 and three confirmations. Use the [presentation script](docs/p06-demo.md) to inspect E001 and record a human decision. For shutdown, finish active work, stop Vite and then Uvicorn with Ctrl+C, and wait for the shutdown message.
+
+### Configuration
+
+The [settings](backend/app/config.py) read environment variables and an optional private `backend/.env`. The example sets an isolated writable root at `data/demo-p06` and reads models from `backend/data`. SQLite initializes automatically.
+
+| Setting | Behavior |
 |---|---|
-| Gemini (free tier, vision-capable) | `GEMINI_API_KEY=...` |
-| Groq (free tier, very fast) | `GROQ_API_KEY=...`, `LLM_MODEL=groq/llama-3.3-70b-versatile` |
-| Fully local | install Ollama, `LLM_MODEL=ollama/qwen2.5:7b` |
-| Azure OpenAI | `LLM_MODEL=azure/<deployment>` plus the usual `AZURE_API_*` variables |
+| `LLM_PROVIDER`, `LLM_MODEL`, `EMBEDDING_PROVIDER` | The demo uses a deterministic mock writer and hash embeddings. A live LiteLLM provider needs separate configuration and may transmit submitted text. |
+| `CHECKPOINT_BACKEND`, `HITL_POLICY` | SQLite supports restart recovery. The demo sets explicit review. |
+| `REVIEW_TOKEN` | Optional shared bearer token for review writes. Reviewer names are self-reported. Other endpoints remain accessible. Keep the service private. |
+| `NEXAR_MODE`, `VISION_ALLOW_DOWNLOAD` | Indexed context and automatic model downloads are disabled in this demo. Ordinary uploads remain available. |
+| `VIDEO_MAX_MB`, `VIDEO_MAX_SECONDS` | Defaults are 300 MB and a 60-second analysis window. Longer input is marked partial. |
+| `SHUTDOWN_GRACE_S` | Default worker drain period of 30 seconds. Hard termination can interrupt work. |
 
-Live calls use [LiteLLM](https://docs.litellm.ai). On a transient failure, later attempts use `LLM_FALLBACK_MODEL` when configured. Set it to an empty string to retry only the primary model. Malformed proposals stop the run. Check which providers can receive the diagram, selected memories, reviewer feedback and any historical detector observations before using live models.
+## API and verification
 
-### Inspect or resume a run
+See [interactive API documentation](http://127.0.0.1:8000/docs) after launch. All paths below use the `/api` prefix.
 
-Open **Traceability → Engineering history**, select a run and open **Agents → Execution history**. Expand a step for its memory, dataset and evidence references. If the worker stopped, check storage access and use **Resume execution** once the run shows **Interrupted**. SQLite recovery can reuse a saved decision. A run marked **Waiting for you** needs a human decision in **Review**.
+| Method and path | Purpose |
+|---|---|
+| `GET /health`, `GET /ready`, `GET /detectors` | Process, storage and model availability |
+| `GET /examples`, `POST /diagram/parse`, `POST /runs` | Select a diagram, parse and start |
+| `GET /runs/{id}`, `GET /runs/{id}/events`, `GET /runs/{id}/executions`, `POST /runs/{id}/recover` | Snapshot, SSE, execution log and recovery |
+| `POST /runs/{id}/review`, `GET /runs/{id}/history` | Decision and versioned history. Optional `video` carries `video_id`, `event_id` and, for linked requirements, `requirement_uid` and `requirement_version`. |
+| `POST /video`, `GET /video`, `GET /video/{id}`, `POST /video/{id}/interrupt` | Submit, list, poll and interrupt |
+| `GET /video/{id}/file`, `GET /video/{id}/processed?download=true`, `GET /video/{id}/evidence` | Original, processed attachment and exact stored JSON |
+| `POST /simulate/preview`, `POST /simulate`, `GET /simulations`, `POST /adversary` | Preview, persist simulations, inspect history and explore risk |
+| `GET /runs/{id}/export/sysml`, `GET /runs/{id}/export/trace` | Human-approved exports |
 
-For AEB diagrams the workflow looks for [local Nexar evaluations](docs/detectors-and-data.md#nexar-context-in-requirements-runs) under `DATASET_DIR/nexar` or `DATA_DIR/nexar` by default. Set `NEXAR_MODE=off` to skip them. A partial dataset stops generation in the default `auto` mode. No footage is downloaded during generation.
+From the root with the backend environment active
 
-## Try this 3-minute demo
+```powershell
+Set-Location backend
+python -B -m pytest -q -ra --tb=short
+Set-Location ..\frontend
+.\node_modules\.bin\tsc.cmd --noEmit
+npm.cmd run build
+```
 
-1. Open the app, keep the **AEB radar + camera fusion** example, click **Generate requirements**. Watch the pipeline: parser, judge, memory, requirements agent, judge again.
-2. The run pauses for review. Enter a reviewer name. Write *"Missing a requirement about false activation of the AEB controller"*, tick *Remember as a rule*, click **Reject and send back to the agent**. The agent redraws with a new requirement. For a manual revision, **Request changes** keeps the draft open for editing.
-3. Review the scenario results and individual tests. Choose **Improve**, edit a requirement, enter your name and select **Save improvements and rerun checks**. Review the saved revision before approving it separately. Download the full evidence from Traceability.
-4. Generate again with the offline writer. In this example the saved rule prompts a false-activation requirement without another comment. Check *Long-term memory* for the rule. Live providers may respond differently.
-5. Pick **Incomplete model (judge demo)**: the judge refuses to start the agents and lists the structural errors.
-6. Open **Verification → Simulator → Compare all presets**. Select a row to replay a recorded execution. Change mass, friction, grade or response times and download the new evidence JSON.
+The local P0.6 suite passed **410 tests with no skips**. TypeScript and the production build passed with a Vite chunk-size warning. The [Chrome regression](backend/scripts/check_review_output.py) also needs clip 00208 and the optional browser harness. See the [verification record](docs/p06-verification.md) for exact commands and results.
 
-## Video replay (real footage)
+[Base branch CI](https://github.com/essabriabdelghani/adas-forge/actions/runs/52736603959) passed with 358 tests and 43 skips. The uncommitted work has no remote CI run. Compose configuration and static deployment checks passed. The Docker Linux engine was unavailable, so runtime deployment remains unverified. See the [operations guide](docs/production-quality.md) for recovery and Compose checks.
 
-Open **Video replay** and choose an indexed Nexar clip or upload a forward-facing video. Install local YOLOX Tiny weights at `models/yolox_tiny.onnx` under the dataset or application data directory. Downloads are disabled by default. Use a published AEB revision to associate the replay with specific requirement versions. After processing, switch between **Original video**, **Interactive overlay** and **Processed video**. Choose **Download processed MP4** for a silent H.264 replay of the analyzed samples. The replay shows sampled detections and conditional estimates. Its event comparisons and longitudinal simulations require human interpretation.
+## Limits and next work
 
-See the [P0.4.1 final review and read-only viewer](docs/p04_1-final-review.md), [P0.4 baseline](docs/p04-acceptance.md) and [local evaluation commands](docs/detectors-and-data.md#road-video-evaluation). The experiment deferred some replay requests and left timely anticipation at 3 of 20 positive clips. Standard replay keeps the original controller. Human review is pending.
+The verified runs use fixed-rate footage. Variable-rate timing has unit coverage, with no broad codec or camera validation. A model confidence score is not a calibrated distance or a collision probability. Useful next steps include independently labeled recordings, synchronized telemetry, wider variable-rate coverage, authenticated reviewer identities and a Docker runtime rehearsal.
 
-The [P0.4.2 optical replay](docs/p04_2-optimization-report.md) reached 8/20 timely onsets and alarms on 2/10 normal clips in the development-selected configuration. Positive off-window onsets increased to 11. The [acceptance decision](docs/p04_2-acceptance.md) remains on hold. This experiment runs separately from standard video analysis.
-
-The [P0.4.5 offline experiment](docs/p04_5-acceptance.md) reached 13/20 timely onsets on previously inspected clips, including one onset exactly at the event. One of ten normal clips had an alarm. The [independent event scorer](docs/p04_5-dataset-integration.md#independent-event-ledger-interface) has synthetic tests only. Independent event accuracy and physical stopping performance remain unverified.
-
-## Where is each step?
-
-| Step | What | Files |
-|---|---|---|
-| 0 Foundations | Monorepo, Docker, CI, provider-agnostic LLM config | `docker-compose.yml`, `.github/workflows/ci.yml`, `backend/app/config.py`, `backend/app/llm/` |
-| 1 Data contracts | Pydantic models shared everywhere | `backend/app/domain/models.py`, `frontend/src/types.ts` |
-| 2 Judge | Mermaid parser, model checker, requirement validator, AEB simulator (no LLM) | `backend/app/judge/` |
-| 3 Graph | LangGraph pipeline, critic loop, human gate, checkpoints, 3 long-term memory kinds | `backend/app/graph/`, `backend/app/agents/`, `backend/app/memory/` |
-| 5 Verification | AEB suite, independent brake request timing tests and TTC suggestions | `backend/app/judge/param_extractor.py`, `verification.py` |
-| 6 Adversary | Risk map, safety boundary, worst scenarios | `backend/app/judge/adversary.py`, `frontend/src/components/RiskMapPanel.tsx` |
-| 7 Human review | Every approval requires a reviewer and revision | `backend/app/graph/gate.py` |
-| 8 Exports | SysML v2 text and Mermaid requirement diagram | `backend/app/export/` |
-| 9 Video replay | Real footage: vehicle detection, distance and time-to-collision, AEB overlay, what-if | `backend/app/vision/`, `frontend/src/pages/VideoPage.tsx` |
-| 4 Frontend | React + Tailwind workbench: diagram canvas, live agent timeline, review card, simulation, memory | `frontend/src/` |
-
-Architecture diagrams (context, state machine, HITL sequence, memory, data model, SysML-style traceability, deployment, roadmap) are in [`docs/architecture.md`](docs/architecture.md).
-
-## Design decisions worth knowing
-
-- **The LLM never judges itself.** Validators and the simulator are plain code. When the judge finds errors, the agent is re-run with those errors (up to 3 attempts), and a human edit is re-checked too.
-- **The human gate is a real pause**, not a polling loop: LangGraph `interrupt()` plus a checkpointer. State survives a server restart with the SQLite backend.
-- **Three kinds of long-term memory**: semantic (standards notes in `backend/knowledge/`), episodic (your past decisions), procedural (rules you chose to keep). Relevant rules receive a ranking bonus. The storage sits behind a small `MemoryStore` interface so SQLite can be swapped for pgvector or Qdrant.
-- **Offline by default.** The mock LLM and hash embeddings make tests and demos deterministic. Embeddings are re-indexed lazily if you switch embedding provider.
-- **Live view of the agents** through Server-Sent Events (`GET /api/runs/{id}/events`). SQLite retains the execution log across restarts at `GET /api/runs/{id}/executions`. Request recovery with `POST /api/runs/{id}/recover`.
-
-## Honest limits
-
-- The longitudinal AEB model includes force and grip limits, pressure rise, delays, grade and target motion. The 12 engineering cases are illustrative. No vehicle certification or protocol compliance is claimed.
-- `backend/knowledge/adas_basics.md` holds short paraphrased starter notes. Verify them against ISO 26262, ISO 21448 and UN R152 before relying on them.
-- ASIL values proposed by the agents are drafts for the human to challenge, not a hazard analysis.
-- The parser handles the common `flowchart` syntax (nodes, chains, groups, labels, classes), not every Mermaid feature.
-- Requirement values are read with regular expressions. When one is missing the simulator uses a default, flags it as *assumed* and asks the human.
-- The adversary is a seeded random search on a 1D model: it finds weaknesses, it does not prove their absence.
-- The SysML v2 export is generated deterministically and its syntax is not validated by a SysML tool.
-- Video replay assumes object widths, camera field of view and ego speed. Distance and TTC errors are unknown. The optional speed offset affects replay only.
-- Scenario and code agents, individual user accounts and production deployment remain open. A shared review token is optional.
-
-## API at a glance
-
-`GET/POST /api/runs` · `GET /api/runs/{id}/history` · `GET /api/runs/{id}` · `GET /api/runs/{id}/events` (SSE) · `POST /api/runs/{id}/review` · `POST /api/diagram/parse` · `POST /api/simulate` · `POST /api/simulate/preview` · `GET /api/simulate/scenarios` · `GET/POST /api/simulate/suite` · `GET /api/simulations` · `GET /api/simulations/{id}` · `POST /api/adversary` · `GET /api/runs/{id}/export/sysml` · `GET /api/runs/{id}/export/trace` · `GET/POST/DELETE /api/memory` · `GET /api/health` · `GET /api/ready`. Interactive docs at `/docs`.
+Historical work remains available in the [P0.4 baseline](docs/p04-acceptance.md), [P0.4.1 audit](docs/p04_1-final-review.md), [optical replay](docs/p04_2-optimization-report.md), [independent data study](docs/p04_5-acceptance.md), [temporal experiment](docs/p04_6-experiment-1-results.md) and [P0.5 verification](docs/production-quality-verification.md). Experimental replays remain separate from the standard video workflow.

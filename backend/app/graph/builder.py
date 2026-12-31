@@ -219,7 +219,11 @@ def build_graph(llm: LLMClient, memory: MemoryStore, bus: EventBus, checkpointer
             return {"reviewed_evidence": evidence(state), "evidence_ids": {}, "verification": None,
                     "validation_checks": [], "validation_issues": [], "adversary": []}
         if d.decision == "edit":
-            return new_revision(state, d.requirements, "edited", {"reviewer": d.reviewer, "feedback": d.feedback})
+            provenance = {"reviewer": d.reviewer, "feedback": d.feedback,
+                          "review_id": state["decision"]["review_id"], "input_revision": d.revision}
+            if d.video:
+                provenance["video"] = d.video.model_dump()
+            return new_revision(state, d.requirements, "edited", provenance)
         if d.decision == "request_changes":
             # Keep the reviewed evidence and revision. The gate gets a new ID so stale approvals fail.
             return {"feedback": d.feedback.strip(), "reviewed_evidence": None}

@@ -1,7 +1,3 @@
-import { useEffect, useState } from 'react'
-import { api } from '../api'
-import { VideoEvidence } from '../components/VideoEvidence'
-import type { VideoRecord, VideoResult } from '../types'
 import { RequirementsPanel } from '../components/RequirementsPanel'
 import { ReviewWorkspace } from '../components/ReviewWorkspace'
 import { EmptyState } from '../components/layout/EmptyState'
@@ -16,43 +12,6 @@ const NEXT: { view: View; title: string; text: string; icon: IconName }[] = [
   { view: 'video', title: 'Try it on real footage', text: 'Your parameters on a dashcam clip', icon: 'film' },
 ]
 
-function ReviewVideos({ id, revision }: { id: string; revision: number }) {
-  const [videos, setVideos] = useState<VideoRecord[]>([])
-  const [selected, setSelected] = useState('')
-  const [result, setResult] = useState<VideoResult>()
-  const [error, setError] = useState('')
-  useEffect(() => {
-    let active = true
-    api.history(id).then(history => {
-      if (active) setVideos(history.videos.filter(v => v.run_id === id && v.revision === revision && v.status === 'done'))
-    }).catch(e => { if (active) setError(e.message) })
-    return () => { active = false }
-  }, [id, revision])
-  useEffect(() => {
-    if (!selected) return
-    let active = true
-    api.getVideo(selected).then(data => {
-      if (data.id !== selected || data.revision_ref?.run_id !== id || data.revision_ref.revision !== revision)
-        throw new Error('Video evidence does not match this revision.')
-      if (active) setResult(data)
-    }).catch(e => { if (active) setError(e.message) })
-    return () => { active = false }
-  }, [selected, id, revision])
-  if (!videos.length && !error) return null
-  return <section className="mb-4 space-y-3 rounded-xl border border-rule bg-white p-4">
-    <label className="block text-sm font-semibold">Video evidence for revision {revision}
-      <select className="mt-2 block w-full" value={selected} onChange={e => {
-        setError(''); setResult(undefined); setSelected(e.target.value)
-      }}>
-        <option value="">Select an analysis ({videos.length})</option>
-        {videos.map(v => <option key={v.id} value={v.id}>{v.filename} · {v.id.slice(0, 8)}</option>)}
-      </select>
-    </label>
-    {error && <p role="alert" className="text-fail">{error}</p>}
-    {result && <div className="cockpit p-4"><VideoEvidence result={result} /></div>}
-  </section>
-}
-
 export function ReviewPage({ run, go, tokenRequired }: { run: Run; go: (v: View) => void; tokenRequired?: boolean }) {
   const snap = run.snap, pending = snap?.pending_review
   if (!run.runId) return <EmptyState icon="user" title="Nothing to review yet" text="Generate requirements first. The agents will pause here when they need your decision." action={<button className="btn-primary" onClick={() => go('diagram')}>Go to the diagram <Icon name="arrow" /></button>} />
@@ -62,8 +21,7 @@ export function ReviewPage({ run, go, tokenRequired }: { run: Run; go: (v: View)
     {snap?.origin === 'edited' && <p role="status" className="mb-4 rounded-xl bg-passsoft p-3 text-pass">
       Improvements saved as revision {pending.revision}. Review the updated checks before approval.
     </p>}
-    <ReviewVideos key={run.runId + '/' + pending.revision} id={run.runId} revision={pending.revision} />
-    <ReviewWorkspace key={run.runId + '/' + pending.gate_id} submitting={run.submitting} tokenRequired={tokenRequired}
+    <ReviewWorkspace runId={run.runId} key={run.runId + '/' + pending.gate_id} submitting={run.submitting} tokenRequired={tokenRequired}
       error={run.error} gateId={pending.gate_id} revision={pending.revision} blockers={pending.blockers} model={snap?.model} requirements={pending.requirements}
       issues={pending.issues} reasons={pending.reasons ?? []} verdicts={pending.verification?.verdicts ?? []} adversary={pending.adversary ?? []} onDecide={run.review} />
     </>

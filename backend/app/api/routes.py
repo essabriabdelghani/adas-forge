@@ -7,7 +7,7 @@ import secrets
 import time
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import FileResponse, PlainTextResponse, Response, StreamingResponse
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -334,7 +334,7 @@ async def upload_video(request: Request, file: UploadFile = File(...), ego_speed
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from None
         k.videos.start(vid, file.filename or dest.name, params)
-    except Exception:
+    except (Exception, asyncio.CancelledError):
         dest.unlink(missing_ok=True)
         folder.rmdir()
         raise
@@ -344,6 +344,19 @@ async def upload_video(request: Request, file: UploadFile = File(...), ego_speed
 @router.get("/video/{video_id}")
 def get_video(video_id: str):
     return c().videos.get(video_id)
+
+
+@router.get("/video/{video_id}/evidence")
+def video_evidence(video_id: str):
+    import re
+
+    if not re.fullmatch(r"[a-f0-9]{8}(?:[a-f0-9]{24})?", video_id):
+        raise HTTPException(404, "Unknown analysis")
+    payload = c().videos.history.evidence_json(video_id)
+    if payload is None:
+        raise HTTPException(404, "No completed analysis in engineering history")
+    return Response(payload, media_type="application/json", headers={
+        "Content-Disposition": f'attachment; filename="analysis-{video_id}.json"'})
 
 
 @router.get("/video/{video_id}/file")

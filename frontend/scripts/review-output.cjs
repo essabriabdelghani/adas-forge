@@ -65,26 +65,46 @@ async function main() {
     await label('Review comment').fill('Regenerate this draft for the test')
     await button(/Reject and send/).click()
     await page.getByText(/Improvements saved as revision/).waitFor({ state: 'detached' })
-    await identify()
-    await button(/Approve revision/).click()
-    await page.getByText(/approved by Disposable reviewer/).waitFor()
-    assert.deepEqual(decisions.slice(1).map(d => d.decision), ['edit', 'reject', 'approve'])
-    console.log('Chrome', browser.version(), 'cancel, validation, authorization, duplicate guard, save, reload, reject, approve passed')
+    await button('Improve manually').waitFor()
+    console.log('Chrome', browser.version(), 'cancel, validation, authorization, duplicate guard, save, reload and reject passed')
     await nav(/Video replay/)
     const file = page.locator('input[type=file]')
     await file.setInputFiles({ name: 'bad.mp4', mimeType: 'video/mp4', buffer: Buffer.from('invalid') })
     await button(/Analyse the video/).click()
     await page.getByText(/container does not match/).waitFor()
+    let previous, eligible
     for (const clip of clips) {
+      if (previous) {
+        await button(/Analyse the video/).waitFor()
+        await file.setInputFiles({ name: 'empty.mp4', mimeType: 'video/mp4', buffer: Buffer.alloc(0) })
+        await button(/Analyse the video/).click()
+        await page.getByText(/Empty video/).waitFor()
+        assert.equal(await label('Saved analyses').inputValue(), previous)
+        assert(await page.getByRole('link', { name: 'Download processed MP4' }).isVisible())
+      }
+      // Drop one status read. All successful responses still come from the real application.
+      await page.route(/\/api\/video\/[a-f0-9]{32}$/, route => route.abort(), { times: 1 })
       await file.setInputFiles(clip)
       await label(/Camera field of view/).fill('120')
       const uploaded = page.waitForResponse(r => r.url() === url + '/api/video' && r.request().method() === 'POST')
       await button(/Analyse the video/).click()
       const { video_id } = await (await uploaded).json()
       assert(video_id)
+      previous = video_id
+      await button('Retry status').waitFor()
+      assert.equal(await page.evaluate(() => sessionStorage.getItem('adas.video')), video_id)
+      if (clip === clips[0]) await button('Retry status').click()
       const download = page.getByRole('link', { name: 'Download processed MP4' })
-      await download.waitFor({ timeout: 160000 })
+      await page.locator('a[href*="' + video_id + '/processed"]').waitFor({ timeout: 160000 })
+      assert.equal(await button('Retry status').count(), 0)
       const result = await (await page.request.get(url + '/api/video/' + video_id)).json()
+      const evidenceDownload = page.waitForEvent('download')
+      await page.getByRole('link', { name: 'Download evidence' }).click()
+      const raw = readFileSync(await (await evidenceDownload).path())
+      assert.deepEqual(JSON.parse(raw), result)
+      const history = await (await page.request.get(url + '/api/runs/' + rid + '/history')).json()
+      const entry = history.video_manifest.entries.find(e => e.video_id === video_id)
+      assert.equal(createHash('sha256').update(raw).digest('hex'), entry.artifacts.analysis.sha256)
       assert.equal(result.status, 'done')
       assert.equal(result.model_info.name, 'yolox_tiny')
       assert(result.validation.detections > 0 && result.tracks.length > 0)
@@ -100,6 +120,19 @@ async function main() {
       await play('original')
       await button('Interactive overlay').click()
       await page.locator('canvas').first().waitFor()
+      await page.waitForFunction(() => {
+        const c = document.querySelector('video + canvas')
+        return c && c.width && c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some(x => x)
+      })
+      const event = result.events.find(e => e.simulation && e.requirements.length)
+      if (event) {
+        eligible = { event, result }
+        console.log('Eligible observation', JSON.stringify({ id: event.id, kind: event.kind, frame: event.anchor_frame,
+          time: event.anchor_s, track: event.track_id, interval: [event.start_s, event.end_s],
+          params: result.params, eventCount: result.events.length, input: event.simulation.simulation.scenario,
+          outcome: event.simulation.simulation.outcome, predicted: event.simulation.predicted_braking_s,
+          replay: event.simulation.replay_braking_s, output: result.processing.output }))
+      }
       assert.deepEqual(errors, [])
       console.log('Original and processed playback, overlay, download verified', {
         frames: result.frames.length, detections: result.validation.detections, tracks: result.tracks.length,
@@ -107,6 +140,76 @@ async function main() {
         simulatedCases: result.events.filter(e => e.simulation).length, bytes: result.processing.output.bytes,
       })
     }
+    assert(eligible && eligible.result.id === previous)
+    const { event, result } = eligible
+    const link = event.requirements[0]
+    const selection = { video_id: result.id, event_id: event.id, requirement_uid: link.uid, requirement_version: link.version }
+    await page.locator('summary').filter({ hasText: event.id }).first().click()
+    await button(new RegExp('Seek to frame ' + event.anchor_frame)).click()
+    await page.waitForFunction(t => Math.abs(document.querySelector('video').currentTime - t) < .02, event.anchor_s)
+    await button('Review event ' + event.id).click()
+    await label('Associated requirement').selectOption(link.uid)
+    await identify()
+    assert(await button(/Reject and send/).isDisabled())
+    await label('Review comment').fill('Explain the limits of this track before approval.')
+    await button('Request changes').click()
+    await page.locator('li').filter({ hasText: 'Explain the limits of this track before approval.' }).first().waitFor()
+    await button('Add note to editable draft').click()
+    const rationale = label(link.req_id + ' rationale')
+    const note = await rationale.inputValue()
+    assert(note.includes(result.id) && note.includes(event.evidence))
+    const revised = note + ' Confirm the estimate against independent telemetry.'
+    await rationale.fill(revised)
+    await identify()
+    await nav(/Traceability/)
+    await nav(/Review/)
+    assert.equal(await rationale.inputValue(), revised)
+    await page.reload()
+    assert.equal(await rationale.inputValue(), revised)
+    assert.equal(await label('Reviewer access token').inputValue(), '')
+    assert.equal(await label('Associated requirement').inputValue(), link.uid)
+    assert.equal(await label('Risk event').inputValue(), event.id)
+    await identify()
+    await label('Review comment').fill('Documented the track and its uncertainty.')
+    await save.click()
+    await page.getByText(/Improvements saved as revision/).waitFor()
+    await page.getByText(/This edit cites event/).waitFor()
+    await identify()
+    await button(/Approve revision/).click()
+    await page.getByText(/approved by Disposable reviewer/).waitFor()
+    assert.deepEqual(decisions.slice(1).map(d => d.decision), ['edit', 'reject', 'request_changes', 'edit', 'approve'])
+    assert.deepEqual(decisions[3].video, selection)
+    assert.deepEqual(decisions[4].video, selection)
+    assert.equal(decisions[5].video, undefined)
+    await page.reload()
+    await page.getByText(/approved by Disposable reviewer/).waitFor()
+    await nav(/Traceability/)
+    const exported = page.waitForEvent('download')
+    await button('Download history JSON').click()
+    const history = JSON.parse(readFileSync(await (await exported).path(), 'utf8'))
+    const input = history.revisions.at(-2), final = history.revisions.at(-1)
+    const edit = input.reviews.at(-1)
+    assert.equal(final.reviews[0].outcome, 'approved')
+    assert.equal(final.provenance.review_id, edit.id)
+    assert.deepEqual(edit.video_evidence.event, event)
+    assert.equal(final.requirements.find(r => r.uid === link.uid).rationale, revised)
+    assert(final.evidence.some(e => e.stage === 'validation'))
+    assert(final.evidence.some(e => e.stage === 'verification'))
+    const artifacts = history.video_manifest.entries.find(e => e.video_id === result.id).artifacts
+    assert.deepEqual(artifacts, edit.video_evidence.artifacts)
+    for (const item of Object.values(artifacts)) {
+      const res = await page.request.get(url + item.url)
+      assert(res.ok())
+      assert.equal(createHash('sha256').update(await res.body()).digest('hex'), item.sha256)
+    }
+    await page.locator('summary').filter({ hasText: 'Revision ' + input.revision + ' ·' }).click()
+    await page.getByText('Recorded event ' + event.id, { exact: false }).first().waitFor()
+    await button('Open replay').first().click()
+    await page.locator('a[href*="' + result.id + '/processed"]').waitFor()
+    await play('processed')
+    assert.deepEqual(errors, [])
+    console.log('Evidence selection, change request, draft, approval, portable hashes and historical playback passed',
+      { run: rid, revision: input.revision, approved: final.revision, event: event.id, requirement: link.req_id })
   } catch (error) {
     console.error('Page errors:', errors, 'Alerts:', await page.getByRole('alert').allTextContents())
     throw error
