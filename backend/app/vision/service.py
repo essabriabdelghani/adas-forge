@@ -26,6 +26,9 @@ from app.vision.render import render
 from app.vision.schemas import VideoNotFound, VideoParams, VideoResult
 
 
+BUNDLED_MODELS = Path(__file__).resolve().parents[2] / "models"
+
+
 class VideoService:
     def __init__(self, settings: Settings, detector: Detector | None = None, history=None,
                  workers: Workers | None = None):
@@ -40,8 +43,12 @@ class VideoService:
 
     def model_path(self, name: str) -> Path:
         filename = DETECTORS[name]["file"]
-        local = self.data / "models" / filename
-        return local if local.is_file() else Path(self.s.data_dir) / "models" / filename
+        writable = Path(self.s.data_dir) / "models" / filename
+        # Container images carry the default model beside the application.
+        for path in (self.data / "models" / filename, writable, BUNDLED_MODELS / filename):
+            if path.is_file():
+                return path
+        return writable
 
     def detector(self, name: str = "yolox_tiny", confidence=None) -> Detector:
         if self._injected is not None:

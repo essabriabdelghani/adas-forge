@@ -1,6 +1,5 @@
 **
-!requirements.txt
-!constraints-docker.txt
+!requirements.lock
 !app/
 !app/**
 !knowledge/
