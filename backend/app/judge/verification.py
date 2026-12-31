@@ -24,8 +24,8 @@ def run_suite_with(params: dict[str, float]) -> list[ScenarioOutcome]:
     out = []
     for base in SUITE:
         sc = Scenario.model_validate({**base.model_dump(), **params})
-        r = simulate(sc, dt=STEP_S, max_t=HORIZON_S, sample_every=STEP_S)
-        # The solver records the end of the pressure ramp, including off-tick boundaries.
+        r = simulate(sc, dt=STEP_S, max_t=HORIZON_S, sample_every=HORIZON_S)
+        # Event samples include the end of the pressure ramp, even between ticks. Periodic samples add nothing here.
         # Keep only the first observed attainment. Never assume it from the input delay.
         reached = next((s.t for s in r.samples if s.braking and
                         -s.acceleration_mps2 >= sc.brake_decel_mps2 - 1e-9), None)
