@@ -65,9 +65,9 @@ export function useReviewVideos(id: string, revision: number) {
   const video = result?.id === vid ? result : undefined
   const event = video?.events.find(e => e.id === selected.event_id)
   const link = event?.requirements.find(q => q.uid === selected.requirement_uid && q.version === selected.requirement_version)
-  const ready = !!event && (!event.requirements.length || !!link)
-  const selection = ready ? { video_id: vid, event_id: event.id, requirement_uid: link?.uid, requirement_version: link?.version } : undefined
-  const note = link && event ? `Review evidence ${vid}/${event.id}, track #${event.track_id} at ${event.anchor_s.toFixed(3)} s. ${event.evidence} ${link.reason} ${event.uncertainty}` : ''
+  const ready = !!video && !!event && (!event.requirements.length || !!link)
+  const selection = ready ? { video_id: video.id, event_id: event.id, requirement_uid: link?.uid, requirement_version: link?.version } : undefined
+  const note = video && link && event ? `Review evidence ${video.id}/${event.id}, track #${event.track_id} at ${event.anchor_s.toFixed(3)} s. ${event.evidence} ${link.reason} ${event.uncertainty}` : ''
   return { videos, video, vid, choose, event, link, selection, note, origin, error, retry: () => setRetry(n => n + 1),
     clear: () => { setError(''); setResult(undefined); choose({ video_id: '', event_id: '' }) },
     open: (id: string) => { setError(''); setResult(undefined); choose({ video_id: videos.find(v => v.id === id)?.id ?? '', event_id: '' }) } }
@@ -95,7 +95,7 @@ export function ReviewVideos({ evidence, revision, addNote, locked }: {
       <div className="grid gap-3 md:grid-cols-2">
         <label>Risk event
           <select className="block w-full" value={event?.id ?? ''}
-            onChange={e => choose({ video_id: vid, event_id: video.events.find(r => r.id === e.target.value)?.id ?? '' })}>
+            onChange={e => choose({ video_id: video.id, event_id: video.events.find(r => r.id === e.target.value)?.id ?? '' })}>
             <option value="">Select an event</option>
             {video.events.map(e => <option key={e.id} value={e.id}>{e.id} · {e.kind.replace(/_/g, ' ')} · {e.anchor_s.toFixed(3)} s · #{e.track_id}</option>)}
           </select>
@@ -103,7 +103,7 @@ export function ReviewVideos({ evidence, revision, addNote, locked }: {
         {event && (event.requirements.length ? <label>Associated requirement
           <select className="block w-full" value={link?.uid ?? ''} onChange={e => {
             const q = event.requirements.find(q => q.uid === e.target.value)
-            choose({ video_id: vid, event_id: event.id, requirement_uid: q?.uid, requirement_version: q?.version })
+            choose({ video_id: video.id, event_id: event.id, requirement_uid: q?.uid, requirement_version: q?.version })
           }}>
             <option value="">Choose a linked requirement</option>
             {event.requirements.map(q => <option key={q.uid} value={q.uid}>{q.req_id} v{q.version}</option>)}
